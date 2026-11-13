@@ -1,0 +1,1190 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>chasmRun graybox</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #1a1a1a; font-family: system-ui, sans-serif; }
+    canvas { display: block; }
+    #overlay {
+      position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+      background: rgba(20, 8, 4, 0.55); color: #f3e2d4; cursor: pointer; text-align: center; line-height: 1.7;
+    }
+    #overlay.hidden { display: none; }
+    #hud { position: fixed; left: 12px; bottom: 10px; color: #f3e2d4; font-size: 12px; opacity: 0.85; pointer-events: none; text-shadow: 0 1px 2px #000; }
+    #crosshair {
+      position: fixed; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px;
+      border-radius: 50%; background: rgba(255, 240, 220, 0.8); pointer-events: none;
+    }
+    #overlay { z-index: 10; }
+
+    /* ---- Menu icons: translucent white, stacked in the top-left corner. ---- */
+    #icons { position: fixed; left: 12px; top: 12px; display: flex; flex-direction: column; gap: 10px; z-index: 20; }
+    #icons button {
+      position: relative; width: 40px; height: 40px; padding: 8px; cursor: pointer;
+      border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 10px;
+      background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.7);
+      backdrop-filter: blur(4px); transition: background 0.15s, color 0.15s, border-color 0.15s;
+    }
+    #icons button:hover { background: rgba(255, 255, 255, 0.18); color: #fff; border-color: rgba(255, 255, 255, 0.7); }
+    #icons button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.85); color: #3a0d18; border-color: #fff; }
+    #icons svg { width: 100%; height: 100%; display: block; }
+    #icons .num {
+      position: absolute; right: -5px; bottom: -5px; padding: 2px 4px; border-radius: 6px;
+      font: bold 10px/1 system-ui, sans-serif; background: rgba(0, 0, 0, 0.6); color: #fff;
+    }
+
+    /* ---- Side panels: slide out from the left, beside the icons. The panel
+       itself is see-through; each section is its own frosted-glass card, so
+       the character preview can be a "window" onto the 3D canvas. ---- */
+    .panel {
+      position: fixed; left: 64px; top: 12px; bottom: 12px; width: 300px; z-index: 15;
+      display: flex; flex-direction: column; gap: 10px; overflow-y: auto;
+      color: #f6e9ee; font-size: 13px; line-height: 1.45;
+      transform: translateX(calc(-100% - 80px)); opacity: 0; pointer-events: none;
+      transition: transform 0.25s ease, opacity 0.25s ease;
+    }
+    .panel.open { transform: none; opacity: 1; pointer-events: auto; }
+    .panel header, .panel section {
+      background: rgba(24, 10, 16, 0.62); border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 10px; padding: 12px 14px; backdrop-filter: blur(8px);
+    }
+    .panel h2 { margin: 0; font-size: 15px; letter-spacing: 0.08em; text-transform: uppercase; }
+    .panel header p { margin: 4px 0 0; color: rgba(255, 255, 255, 0.55); font-size: 12px; }
+    .panel h3 { margin: 0 0 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(255, 255, 255, 0.6); }
+    .panel p { margin: 0; }
+    .panel label.row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 6px 0; }
+    .panel label.row span { white-space: nowrap; }
+    .panel input[type="range"] { width: 110px; accent-color: #e0244a; vertical-align: middle; }
+    .panel input[type="checkbox"] { accent-color: #e0244a; width: 16px; height: 16px; }
+    .panel output { display: inline-block; width: 34px; text-align: right; color: rgba(255, 255, 255, 0.7); }
+    .panel button.big {
+      width: 100%; padding: 9px; border-radius: 8px; cursor: pointer; font-weight: 600; color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.4); background: rgba(224, 36, 74, 0.55);
+    }
+    .panel button.big:hover { background: rgba(224, 36, 74, 0.8); }
+    .panel .soon { color: rgba(255, 255, 255, 0.45); font-style: italic; }
+    .panel dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0; }
+    .panel dt { color: rgba(255, 255, 255, 0.6); }
+    .panel dd { margin: 0; }
+    #preview { flex-shrink: 0; height: 280px; position: relative; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 10px; }
+    #preview span { position: absolute; left: 10px; bottom: 8px; font-size: 11px; color: rgba(255, 255, 255, 0.75); text-shadow: 0 1px 2px #000; }
+    .swatches { display: flex; gap: 6px; margin-top: 8px; }
+    .swatches i { flex: 1; height: 22px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.25); }
+  </style>
+</head>
+<body>
+  <div id="overlay">
+    <div>
+      <strong style="font-size: 20px">Click to play</strong><br />
+      Mouse: look &nbsp;·&nbsp; WASD: move (fly where you look)<br />
+      Space: tap to jump · hold to fly up &nbsp;·&nbsp; Shift: sink / land<br />
+      F (hold, while flying): boost &nbsp;·&nbsp;
+      V: toggle camera &nbsp;·&nbsp; Esc: release mouse<br />
+      1: menu &nbsp;·&nbsp; 2: character
+    </div>
+  </div>
+
+  <!-- Menu icons (top-left). Each opens the side panel with the same number. -->
+  <nav id="icons" aria-label="Menus">
+    <button type="button" data-panel="1" title="Menu & settings (key 1)" aria-pressed="false">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <rect x="3" y="3" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" />
+        <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" />
+      </svg>
+      <span class="num">1</span>
+    </button>
+    <button type="button" data-panel="2" title="Character (key 2)" aria-pressed="false">
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <circle cx="12" cy="6.5" r="3.5" />
+        <path d="M12 11.5c-3.6 0-6.5 2.4-6.5 5.5V21h13v-4c0-3.1-2.9-5.5-6.5-5.5z" />
+      </svg>
+      <span class="num">2</span>
+    </button>
+  </nav>
+
+  <!-- Panel 1: start menu / settings (placeholder area). -->
+  <aside class="panel" id="panel-1" aria-label="Menu">
+    <header><h2>chasmRun</h2><p>The world keeps running while menus are open.</p></header>
+    <section><button type="button" class="big" id="resume">Resume</button></section>
+    <section>
+      <h3>Settings</h3>
+      <label class="row">Mouse sensitivity <span><input type="range" id="set-sens" min="0.3" max="3" step="0.1" /> <output id="sens-out"></output></span></label>
+      <label class="row">Invert look up/down <input type="checkbox" id="set-invert" /></label>
+      <label class="row">Field of view <span><input type="range" id="set-fov" min="60" max="100" step="1" /> <output id="fov-out"></output></span></label>
+      <label class="row">Show HUD <input type="checkbox" id="set-hud" /></label>
+    </section>
+    <section>
+      <h3>Controls</h3>
+      <dl>
+        <dt>Mouse</dt><dd>look</dd>
+        <dt>WASD</dt><dd>move / fly where you look</dd>
+        <dt>Space</dt><dd>tap: jump · hold: fly up</dd>
+        <dt>Shift</dt><dd>sink / land</dd>
+        <dt>F</dt><dd>boost (while flying)</dd>
+        <dt>V</dt><dd>camera: behind / first-person</dd>
+        <dt>1 / 2</dt><dd>menu / character</dd>
+        <dt>Esc</dt><dd>release mouse · close panel</dd>
+      </dl>
+    </section>
+    <section><h3>Game</h3><p class="soon">Save / load, audio, graphics quality: coming soon</p></section>
+  </aside>
+
+  <!-- Panel 2: character. #preview is a transparent window the 3D view shows through. -->
+  <aside class="panel" id="panel-2" aria-label="Character">
+    <header><h2>Character</h2></header>
+    <div id="preview"><span>Live preview</span></div>
+    <section>
+      <h3>Profile</h3>
+      <dl><dt>Name</dt><dd class="soon">unnamed</dd><dt>Class</dt><dd>Crystal flyer</dd></dl>
+    </section>
+    <section>
+      <h3>Armor</h3>
+      <p>Cherry crystal (lattice in progress)</p>
+      <div class="swatches" id="swatches"></div>
+    </section>
+    <section>
+      <h3>Abilities</h3>
+      <dl><dt>Hover</dt><dd>hold Space</dd><dt>Boost</dt><dd>hold F</dd></dl>
+    </section>
+    <section><h3>Weapons</h3><p class="soon">Laser sword: coming soon</p></section>
+    <section><h3>Spells</h3><p class="soon">Coming soon</p></section>
+  </aside>
+  <div id="crosshair"></div>
+  <div id="hud"></div>
+
+  <!-- An import map lets us `import * as THREE from "three"` straight from a CDN — no build step. -->
+  <script type="importmap">
+    { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+  </script>
+
+  <script type="module">
+    import * as THREE from "three";
+    const { smoothstep } = THREE.MathUtils;
+
+    // ---------------------------------------------------------------------
+    // 0. Helpers: a seeded random number generator (so the scenery is the
+    //    same every reload) and a tiny "value noise" for rolling terrain.
+    // ---------------------------------------------------------------------
+    function mulberry32(seed) {
+      return () => {
+        seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+        let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+    const rand = mulberry32(1337);
+
+    // Value noise: random heights on an integer grid, smoothly blended between.
+    function hash(x, z) {
+      let h = Math.imul(x | 0, 374761393) + Math.imul(z | 0, 668265263);
+      h = Math.imul(h ^ (h >>> 13), 1274126177);
+      return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+    }
+    function noise(x, z) {
+      const ix = Math.floor(x), iz = Math.floor(z);
+      const fx = x - ix, fz = z - iz;
+      const u = fx * fx * (3 - 2 * fx), v = fz * fz * (3 - 2 * fz); // smooth blend
+      const a = hash(ix, iz), b = hash(ix + 1, iz), c = hash(ix, iz + 1), d = hash(ix + 1, iz + 1);
+      return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+    }
+    // "Fractal" noise: several layers of noise, each finer and fainter.
+    function fbm(x, z, octaves) {
+      let sum = 0, amp = 0.5, freq = 1;
+      for (let i = 0; i < octaves; i++) { sum += noise(x * freq, z * freq) * amp; amp *= 0.5; freq *= 2; }
+      return sum;
+    }
+
+    // The ground height at any (x, z). Used both to BUILD the terrain mesh
+    // and to COLLIDE with it, so what you see is what you stand on.
+    function heightAt(x, z) {
+      let h = (fbm(x * 0.01, z * 0.01, 4) - 0.5) * 24;  // big rolling dunes, ±12
+      h += (noise(x * 0.08, z * 0.08) - 0.5) * 2;       // small lumps
+      const r = Math.hypot(x, z);
+      h += smoothstep(r, 190, 380) * 70;                // a rising rim that hides the world's edge
+      return h;
+    }
+
+    // ---------------------------------------------------------------------
+    // 1. Renderer, scene, camera.
+    // ---------------------------------------------------------------------
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Tone mapping squashes bright light into a filmic range — sunsets look much richer.
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.0;
+    document.body.appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    const HORIZON = 0xe8834f; // dusty orange — shared by the sky's horizon and the fog
+    // Fog fades distant things into the horizon color, which sells the depth.
+    scene.fog = new THREE.Fog(HORIZON, 50, 420);
+
+    // Far clip is large now that the world is big and we can fly high.
+    const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 1500);
+
+    // ---------------------------------------------------------------------
+    // 2. Sky + sun. The sky is a huge inside-out sphere that follows the
+    //    camera, painted by a small shader: indigo overhead fading to mauve
+    //    then orange at the horizon, with a glowing sun disc.
+    // ---------------------------------------------------------------------
+    const SUN_DIR = new THREE.Vector3(0.3, 0.12, -1).normalize(); // low in the sky, ahead of spawn
+
+    const sky = new THREE.Mesh(
+      new THREE.SphereGeometry(1000, 32, 16),
+      new THREE.ShaderMaterial({
+        side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false,
+        uniforms: {
+          sunDir:  { value: SUN_DIR },
+          zenith:  { value: new THREE.Color(0x1d2150) },
+          mid:     { value: new THREE.Color(0x7a3c66) },
+          horizon: { value: new THREE.Color(HORIZON) },
+          glow:    { value: new THREE.Color(0xffc27a) },
+        },
+        vertexShader: /* glsl */ `
+          varying vec3 vDir;
+          void main() {
+            vDir = position; // direction from the sphere's center = view direction
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }`,
+        fragmentShader: /* glsl */ `
+          uniform vec3 sunDir, zenith, mid, horizon, glow;
+          varying vec3 vDir;
+          void main() {
+            vec3 d = normalize(vDir);
+            float h = d.y;                                   // -1 straight down … +1 straight up
+            vec3 col = mix(horizon, mid, smoothstep(0.0, 0.25, h));
+            col = mix(col, zenith, smoothstep(0.2, 0.8, h));
+            float s = max(dot(d, sunDir), 0.0);              // 1.0 when looking right at the sun
+            col += glow * pow(s, 6.0) * 0.6;                 // wide warm halo
+            col += glow * pow(s, 60.0) * 0.8;                // tight bright halo
+            col = mix(col, vec3(1.0, 0.93, 0.78), smoothstep(0.9985, 0.9992, s)); // the disc itself
+            gl_FragColor = vec4(col, 1.0);
+            #include <colorspace_fragment>
+          }`,
+      }),
+    );
+    sky.frustumCulled = false;
+    sky.renderOrder = -1;
+    scene.add(sky);
+
+    // Lights: a warm low sun that casts long shadows, plus a sky/ground fill
+    // (peach from above, deep rust bounced up from the sand).
+    scene.add(new THREE.HemisphereLight(0xffa07a, 0x4a2418, 1.0));
+    const sun = new THREE.DirectionalLight(0xff9a5c, 3.0);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.bias = -0.0005;
+    sun.shadow.normalBias = 0.05;
+    Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 300 });
+    scene.add(sun);
+    scene.add(sun.target); // the sun follows the player (see animate) so nearby shadows stay sharp
+
+    // ---------------------------------------------------------------------
+    // 3. Terrain: a big plane whose vertices are lifted by heightAt(), with
+    //    a color per triangle — sandy rust in the lows, deeper rust up high,
+    //    gray-brown rock on steep slopes, plus random speckle for "pebbly".
+    // ---------------------------------------------------------------------
+    const TERRAIN_SIZE = 900, TERRAIN_SEGMENTS = 300; // 3 units per grid cell
+    let terrainGeo = new THREE.PlaneGeometry(TERRAIN_SIZE, TERRAIN_SIZE, TERRAIN_SEGMENTS, TERRAIN_SEGMENTS);
+    terrainGeo.rotateX(-Math.PI / 2); // lay it flat: now x/z are the ground, y is up
+    const tp = terrainGeo.attributes.position;
+    for (let i = 0; i < tp.count; i++) tp.setY(i, heightAt(tp.getX(i), tp.getZ(i)));
+    // Non-indexed = every triangle has its own 3 vertices, so each can get its own color.
+    terrainGeo = terrainGeo.toNonIndexed();
+    terrainGeo.computeVertexNormals();
+
+    const SAND = new THREE.Color(0xc0703f), RUST = new THREE.Color(0x9a4424), ROCK = new THREE.Color(0x6e4636);
+    const colors = new Float32Array(terrainGeo.attributes.position.count * 3);
+    const pos = terrainGeo.attributes.position, nrm = terrainGeo.attributes.normal;
+    const c = new THREE.Color();
+    for (let i = 0; i < pos.count; i += 3) {
+      const hAvg = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3;
+      const flatness = nrm.getY(i); // 1 = flat ground, lower = steeper
+      c.copy(SAND).lerp(RUST, smoothstep(hAvg, -8, 12));
+      c.lerp(ROCK, Math.min(1, Math.max(0, (0.9 - flatness) * 4)));
+      let shade = 0.85 + rand() * 0.25;
+      if (rand() < 0.08) shade *= 0.7; // occasional dark speckle
+      c.multiplyScalar(shade);
+      for (let k = 0; k < 3; k++) colors.set([c.r, c.g, c.b], (i + k) * 3);
+    }
+    terrainGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    const terrain = new THREE.Mesh(
+      terrainGeo,
+      new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 }),
+    );
+    terrain.receiveShadow = true;
+    scene.add(terrain);
+
+    // ---------------------------------------------------------------------
+    // 4. Scenery: boulders, pebbles, rock stacks ("hoodoos") and distant mesas.
+    //    Rocks are icosahedrons with their corners randomly pushed in/out.
+    // ---------------------------------------------------------------------
+    const ROCK_COLORS = [0x8b3a1e, 0xa0522d, 0x7a3b22, 0x5e2c1a, 0x6b4a3a, 0xb5653a];
+    const rockColor = () => ROCK_COLORS[Math.floor(rand() * ROCK_COLORS.length)];
+
+    function makeRockGeometry(detail, squash) {
+      const g = new THREE.IcosahedronGeometry(1, detail);
+      const p = g.attributes.position;
+      const v = new THREE.Vector3();
+      const bump = new Map(); // shared corners must move together, or the rock cracks open
+      for (let i = 0; i < p.count; i++) {
+        v.fromBufferAttribute(p, i);
+        const key = `${v.x.toFixed(3)},${v.y.toFixed(3)},${v.z.toFixed(3)}`;
+        if (!bump.has(key)) bump.set(key, 0.75 + rand() * 0.5);
+        v.multiplyScalar(bump.get(key));
+        p.setXYZ(i, v.x, v.y * squash, v.z);
+      }
+      g.computeVertexNormals();
+      return g;
+    }
+    const boulderGeos = Array.from({ length: 6 }, () => makeRockGeometry(1, 0.6 + rand() * 0.3));
+    const stackGeos = Array.from({ length: 6 }, () => makeRockGeometry(1, 0.8));
+    const capGeos = Array.from({ length: 3 }, () => makeRockGeometry(1, 0.45));
+
+    // Every solid rock also gets a sphere "collider" so we can't fly through it.
+    const colliders = []; // { x, y, z, r }
+
+    function addRock(geo, x, y, z, s, color) {
+      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.95 }));
+      m.position.set(x, y, z);
+      m.scale.setScalar(s);
+      m.rotation.y = rand() * Math.PI * 2;
+      m.castShadow = m.receiveShadow = true;
+      scene.add(m);
+      colliders.push({ x, y, z, r: s * 0.85 });
+    }
+
+    // A random spot in a ring around the spawn point.
+    function ringSpot(minR, maxR) {
+      const a = rand() * Math.PI * 2, r = minR + rand() * (maxR - minR);
+      return [Math.cos(a) * r, Math.sin(a) * r];
+    }
+
+    // Boulders: mostly small, a few big (rand() cubed skews toward small).
+    for (let i = 0; i < 220; i++) {
+      const [x, z] = ringSpot(6, 165);
+      const s = 0.5 + rand() ** 3 * 3.5;
+      if (Math.hypot(x, z) < 10 + s * 6) continue; // keep big rocks away from spawn so the view opens up
+      addRock(boulderGeos[i % boulderGeos.length], x, heightAt(x, z) + s * 0.25, z, s, rockColor());
+    }
+
+    // Hoodoos: stacked rocks with a wide flat cap — landmarks to fly around.
+    for (let i = 0; i < 30; i++) {
+      const [x, z] = ringSpot(18, 150);
+      let y = heightAt(x, z) - 0.5;
+      const base = 1.6 + rand() * 1.6;
+      const segments = 3 + Math.floor(rand() * 5);
+      for (let k = 0; k < segments; k++) {
+        const s = base * (1 - k * 0.07) * (0.8 + rand() * 0.3);
+        y += s * 0.7;
+        addRock(stackGeos[(i + k) % stackGeos.length], x, y, z, s, k % 2 ? 0xa0522d : 0x8b3a1e);
+        y += s * 0.7;
+      }
+      addRock(capGeos[i % capGeos.length], x, y + base * 0.2, z, base * 1.4, 0x5e2c1a);
+    }
+
+    // Pebbles: thousands of tiny rocks drawn in ONE draw call with InstancedMesh.
+    const PEBBLES = 4000;
+    const pebbles = new THREE.InstancedMesh(
+      makeRockGeometry(0, 0.6),
+      new THREE.MeshStandardMaterial({ flatShading: true, roughness: 1 }),
+      PEBBLES,
+    );
+    const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    const pv = new THREE.Vector3(), sv = new THREE.Vector3();
+    for (let i = 0; i < PEBBLES; i++) {
+      const [x, z] = ringSpot(1, 150);
+      const s = 0.06 + rand() ** 2 * 0.3;
+      pv.set(x, heightAt(x, z) + s * 0.2, z);
+      q.setFromEuler(e.set(rand() * 6, rand() * 6, rand() * 6));
+      mtx.compose(pv, q, sv.setScalar(s));
+      pebbles.setMatrixAt(i, mtx);
+      pebbles.setColorAt(i, c.setHex(rockColor()));
+    }
+    pebbles.receiveShadow = true;
+    scene.add(pebbles);
+
+    // Mesas: flat-topped 8-sided towers far out, silhouetted against the sky.
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2 + rand() * 0.3;
+      const r = 200 + rand() * 80;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const baseY = heightAt(x, z) - 3;
+      const mat = new THREE.MeshStandardMaterial({ color: rand() < 0.5 ? 0x6a2e1c : 0x7d3a22, flatShading: true, roughness: 1 });
+      const w = 20 + rand() * 25, h = 25 + rand() * 40;
+      const tiers = [[w * 0.9, w, h], [w * 0.55, w * 0.65, h * 0.35]]; // [topRadius, bottomRadius, height]
+      let y = baseY;
+      for (const [rt, rb, th] of tiers) {
+        const g = new THREE.CylinderGeometry(rt, rb, th, 8);
+        g.translate(0, th / 2, 0);
+        const m = new THREE.Mesh(g, mat);
+        m.position.set(x, y, z);
+        m.rotation.y = rand() * Math.PI;
+        scene.add(m);
+        y += th;
+        if (rand() < 0.4) break; // some mesas have only one tier
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // 5. The player character: a generic low-poly figure built from simple
+    //    shapes, arranged as a "rig" — a tree of pivot Groups placed at the
+    //    joints (shoulders, elbows, hips, knees). Rotating a pivot swings
+    //    everything below it, exactly like a real skeleton. The character
+    //    faces -Z (away from the camera). `player.pos` is at the FEET.
+    //
+    //    playerMesh (at feet, turns with yaw)
+    //     └ rig (at hip height — leaning/banking pivots around here)
+    //        ├ torso ─ head
+    //        │       ├ shoulderL ─ elbowL ─ hand      (same for R)
+    //        ├ hipL ─ kneeL ─ foot                     (same for R)
+    // ---------------------------------------------------------------------
+    // CHAR_SCALE sizes the whole character. The body below is modelled at full
+    // size (~1.85 tall); the mesh, collision capsule, eye height and cameras
+    // all multiply by this, so she can be resized from this one number.
+    const CHAR_SCALE = 0.8;
+    const PLAYER_RADIUS = 0.35 * CHAR_SCALE, PLAYER_HEIGHT = 1.85 * CHAR_SCALE, EYE_HEIGHT = 1.75 * CHAR_SCALE; // collision capsule
+    const HIP_Y = 0.98;
+
+    // ---- Reflections: metal and gloss need something to reflect. We render
+    //      our own sunset sky (plus a dark rust "ground") into an environment
+    //      map with PMREMGenerator, and give it ONLY to the armor — so she
+    //      reflects the sunset while the desert keeps its matte look. ----
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new THREE.Scene();
+    envScene.add(new THREE.Mesh(sky.geometry, sky.material));
+    const envGround = new THREE.Mesh(
+      new THREE.CircleGeometry(900, 16).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x5a2414 }),
+    );
+    envGround.position.y = -20;
+    envScene.add(envGround);
+    const envMap = pmrem.fromScene(envScene, 0.02, 0.1, 2000).texture;
+
+    // ---- Armor palette: reflective cherry reds. Each armor piece gets one of
+    //      these shades, so the suit reads as many separate crystal facets
+    //      rather than one painted shell (first step toward the lattice). ----
+    const CHERRY = [0x6e0820, 0x8e0c28, 0xa8102f, 0xc0173a, 0xd6284b, 0xe8476a];
+    const armorMats = CHERRY.map((hex) => new THREE.MeshPhysicalMaterial({
+      color: hex,
+      metalness: 0.4,           // partly metallic: tints reflections red
+      roughness: 0.14,          // smooth = sharp reflections
+      iridescence: 0.35,        // thin-film shimmer: hue shifts slightly with viewing angle, like cut crystal
+      iridescenceIOR: 1.5,
+      clearcoat: 1,             // a glassy varnish layer on top — the "crystal" sheen
+      clearcoatRoughness: 0.08,
+      envMap, envMapIntensity: 1.3,
+      emissive: hex, emissiveIntensity: 0.1, // a faint inner glow so she never goes black when backlit
+      flatShading: true,        // hard facet edges
+    }));
+    const armorRand = mulberry32(7); // its own seed, so armor shades don't shift if scenery changes
+    const armor = () => armorMats[Math.floor(armorRand() * armorMats.length)];
+
+    const MAT = {
+      suit:  new THREE.MeshStandardMaterial({ color: 0x221c26, roughness: 0.65, flatShading: true }), // dark plum-black bodysuit
+      trim:  new THREE.MeshStandardMaterial({ color: 0x15111a, roughness: 0.8, flatShading: true }),
+      glow:  new THREE.MeshStandardMaterial({ color: 0x66e0ff, emissive: 0x33c0ff, emissiveIntensity: 2.5 }),
+    };
+
+    // Crystal edges: armor pieces get thin bright lines along their sharper
+    // facet edges (EdgesGeometry keeps only edges where faces meet at more
+    // than ~28°), so the facets catch the light like cut crystal.
+    const EDGE_MAT = new THREE.LineBasicMaterial({ color: 0xffb0c4, transparent: true, opacity: 0.45 });
+    function part(geo, mat, x = 0, y = 0, z = 0) {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      if (armorMats.includes(mat)) m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 28), EDGE_MAT));
+      return m;
+    }
+    // Nudge every corner of a shape a little, so its faces become irregular
+    // facets — like a cut crystal instead of a perfect primitive.
+    function crystalize(geo, amount = 0.12) {
+      const p = geo.attributes.position, v = new THREE.Vector3(), moved = new Map();
+      for (let i = 0; i < p.count; i++) {
+        v.fromBufferAttribute(p, i);
+        const key = `${v.x.toFixed(4)},${v.y.toFixed(4)},${v.z.toFixed(4)}`;
+        if (!moved.has(key)) moved.set(key, 1 + (armorRand() - 0.5) * amount);
+        v.x *= moved.get(key); v.z *= moved.get(key); // push in/out sideways only, keeps lengths right
+        p.setXYZ(i, v.x, v.y, v.z);
+      }
+      geo.computeVertexNormals();
+      return geo;
+    }
+    // A crystal shard: a stretched octahedron (two pyramids base to base).
+    const shard = (w, h, d) => crystalize(new THREE.OctahedronGeometry(1, 0).scale(w, h, d), 0.25);
+
+    // A crystal cluster: several shards growing out of one spot, fanned around
+    // a direction `dir`. The first shard points straight out and is longest;
+    // the rest tilt away by up to `spread` radians at random spins.
+    const UP = new THREE.Vector3(0, 1, 0);
+    function crystalCluster(parent, x, y, z, dir, count, len, spread = 0.55, thick = 0.22) {
+      const root = pivot(parent, x, y, z);
+      root.quaternion.setFromUnitVectors(UP, new THREE.Vector3(...dir).normalize());
+      for (let i = 0; i < count; i++) {
+        const h = i === 0 ? len : len * (0.45 + armorRand() * 0.4);
+        const stem = pivot(root, 0, 0, 0);
+        // Euler order YXZ: tilt away from the cluster axis (X), then spin around it (Y).
+        if (i > 0) stem.rotation.set(spread * (0.4 + armorRand() * 0.6), armorRand() * Math.PI * 2, 0, "YXZ");
+        stem.add(part(shard(h * thick, h, h * thick * 0.8), armor(), 0, h * 0.8, 0));
+      }
+      return root;
+    }
+    // A limb segment that hangs DOWN from its joint (so the pivot is at the top end).
+    function limb(len, rTop, rBot, mat, faceted = false) {
+      const g = new THREE.CylinderGeometry(rTop, rBot, len, 6);
+      if (faceted) crystalize(g);
+      g.translate(0, -len / 2, 0);
+      return part(g, mat);
+    }
+    function pivot(parent, x, y, z) {
+      const g = new THREE.Group();
+      g.position.set(x, y, z);
+      parent.add(g);
+      return g;
+    }
+
+    const playerMesh = new THREE.Group();
+    playerMesh.scale.setScalar(CHAR_SCALE);
+    const rig = pivot(playerMesh, 0, HIP_Y, 0);
+    const joints = {}; // name → pivot Group, for animation
+
+    // ---- Shaped body parts with LatheGeometry: give it a list of radii (an
+    //      outline, like the side view of a vase) and it spins that outline
+    //      around the vertical axis. Few segments (6–8) keeps it faceted. ----
+
+    // A limb hanging DOWN from its joint, radii listed from the joint downward.
+    function shapedLimb(len, radii, mat, faceted = false, segments = 8) {
+      const pts = [new THREE.Vector2(0, -len)];               // closed bottom tip
+      for (let i = radii.length - 1; i >= 0; i--) {           // lathe wants bottom → top
+        pts.push(new THREE.Vector2(radii[i], -len * i / (radii.length - 1)));
+      }
+      pts.push(new THREE.Vector2(0, 0));                      // closed top
+      const g = new THREE.LatheGeometry(pts, segments);
+      if (faceted) crystalize(g);
+      return part(g, mat);
+    }
+    // A body section from an outline of [radius, height] pairs (bottom → top),
+    // flattened front-to-back by `depth` so it's an oval, not a round tube.
+    function shapedBody(outline, mat, depth = 0.72, segments = 8) {
+      const g = new THREE.LatheGeometry(outline.map(([r, y]) => new THREE.Vector2(r, y)), segments);
+      g.scale(1, 1, depth);
+      return part(g, mat);
+    }
+
+    // Torso: one continuous hourglass — hips, narrow waist, ribcage, bust,
+    // sloping shoulders. Heights are relative to the hip joint.
+    const TORSO_SCALE = 0.88; // shrink the torso shapes without shrinking head/arms
+    const torso = joints.torso = pivot(rig, 0, 0, 0);
+    const torsoShape = pivot(torso, 0, 0, 0);
+    torsoShape.scale.setScalar(TORSO_SCALE);
+    torsoShape.add(shapedBody([
+      [0, -0.08], [0.12, -0.08], [0.155, -0.03], [0.172, 0.03], [0.168, 0.09],  // hips
+      [0.148, 0.15], [0.127, 0.2], [0.117, 0.25],                             // waist
+      [0.124, 0.3], [0.138, 0.35], [0.15, 0.41], [0.155, 0.46], [0.15, 0.5],  // ribcage, bust
+      [0.14, 0.54], [0.124, 0.58], [0.09, 0.612], [0.05, 0.628], [0, 0.632],  // sloping shoulders, neck base
+    ], MAT.suit, 0.72, 14));
+    // Cuirass: a slightly larger faceted shell over the upper torso, in armor red.
+    const cuirass = shapedBody([
+      [0, 0.29], [0.13, 0.29], [0.145, 0.34], [0.158, 0.4], [0.166, 0.45], [0.162, 0.5],
+      [0.152, 0.545], [0.136, 0.585], [0.1, 0.605], [0, 0.61],
+    ], armor(), 0.76, 10);
+    crystalize(cuirass.geometry, 0.08);
+    torsoShape.add(cuirass);
+    torsoShape.add(part(new THREE.OctahedronGeometry(0.035), MAT.glow, 0, 0.45, -0.13));                    // core
+    for (const s of [-1, 1]) {
+      const sh = part(shard(0.03, 0.09, 0.022), armor(), s * 0.068, 0.44, -0.12);
+      sh.rotation.z = s * 0.45;
+      torsoShape.add(sh);
+      // Hip plates: angular crystal flares at the hips.
+      const hp = part(shard(0.035, 0.08, 0.06), armor(), s * 0.16, 0.02, 0);
+      hp.rotation.z = -s * 0.25;
+      torsoShape.add(hp);
+    }
+    torsoShape.add(part(shard(0.05, 0.045, 0.028), armor(), 0, 0.08, -0.12));                               // belt crystal
+    // Faulds: three overlapping crystal bands around the waist, each a short
+    // open lathe ring hugging the body outline at its height.
+    for (const [y0, r0, r1] of [[0.12, 0.162, 0.15], [0.17, 0.145, 0.133], [0.22, 0.13, 0.124]]) {
+      const band = shapedBody([[r0, y0], [r1 + 0.004, y0 + 0.045], [r1 - 0.01, y0 + 0.055]], armor(), 0.75, 10);
+      crystalize(band.geometry, 0.06);
+      torsoShape.add(band);
+    }
+    // Hip guard: a faceted shell over the hips and pelvis, just outside the body outline.
+    const hipGuard = shapedBody([[0.11, -0.09], [0.152, -0.045], [0.178, 0.02], [0.18, 0.08], [0.166, 0.125]], armor(), 0.75, 12);
+    crystalize(hipGuard.geometry, 0.07);
+    torsoShape.add(hipGuard);
+    // Crystals growing from between the shoulder blades, angled up and back
+    // (a natural anchor for wings later).
+    for (const s of [-1, 1]) crystalCluster(torsoShape, s * 0.06, 0.5, 0.09, [s * 0.5, 0.8, 1], 3, 0.12, 0.45);
+    crystalCluster(torsoShape, 0, 0.42, 0.1, [0, 0.4, 1], 2, 0.08, 0.4);
+
+    // Head: one lathe outline from neck to crown — slim neck, narrow chin,
+    // jaw widening to cheekbones, temples, rounded crown — deeper front-to-back
+    // than wide, like a real skull. A visor stripe and a frozen crystal ponytail.
+    const head = joints.head = pivot(torso, 0, 0.62 * TORSO_SCALE, 0);
+    head.add(shapedBody([[0, -0.01], [0.04, -0.01], [0.036, 0.03], [0.034, 0.06], [0, 0.07]], MAT.suit, 1, 8)); // neck
+    // headShape scales the skull, visor and cheek guards: narrower (x) and a
+    // bit smaller overall, pivoting at the neck so the head stays seated.
+    const headShape = pivot(head, 0, 0, 0);
+    headShape.scale.set(0.84, 0.9, 0.9);
+    const skull = shapedBody([
+      [0, 0.045], [0.026, 0.05],                 // chin
+      [0.05, 0.075], [0.066, 0.105],             // jaw
+      [0.078, 0.14], [0.082, 0.175],             // cheekbones, temples
+      [0.078, 0.21], [0.062, 0.245], [0.032, 0.265], [0, 0.27], // crown
+    ], armor(), 1.15, 12);
+    crystalize(skull.geometry, 0.06);
+    skull.position.z = -0.008; // face sits a hair forward of the neck
+    headShape.add(skull);
+    // Visor: an open curved band (a slice of a cylinder) that wraps around the
+    // front of the face, instead of a flat bar. theta = π is straight ahead (-Z).
+    const visorGeo = new THREE.CylinderGeometry(0.084, 0.082, 0.026, 16, 1, true, Math.PI - 1.1, 2.2);
+    visorGeo.scale(1, 1, 1.15);
+    const visor = part(visorGeo, new THREE.MeshStandardMaterial({
+      color: 0x66e0ff, emissive: 0x33c0ff, emissiveIntensity: 2.5, side: THREE.DoubleSide,
+    }), 0, 0.165, -0.008);
+    headShape.add(visor);
+    for (const s of [-1, 1]) {
+      const cheek = pivot(headShape, s * 0.07, 0.11, -0.02);
+      cheek.rotation.set(1.25, 0, -s * 0.35);                      // lie back along the jaw
+      cheek.add(part(shard(0.012, 0.05, 0.022), armor(), 0, 0.04, 0));
+    }
+    // Frozen ponytail: crystal "hair" gathered high on the back of the head
+    // into a wide base of crystals, then a tail of shards rising UP and OUT
+    // (back), narrowing to a pointed tip. It sits on its own joint
+    // (joints.ponytail), so animation can make it sway when hovering and
+    // sweep further back when flying fast.
+    // A few slim shards lie along the top of the head, pulled back to the tie.
+    for (const sx of [-0.022, 0, 0.022]) {
+      const strand = pivot(head, sx * 0.84, 0.235, -0.01);
+      strand.rotation.set(1.35, 0, sx * 4);
+      strand.add(part(shard(0.012, 0.05, 0.008), armor(), 0, 0.045, 0));
+    }
+    const tail = joints.ponytail = pivot(head, 0, 0.225, 0.06);
+    // Wide base: a faceted knot plus a ring of short crystals fanning out
+    // in every direction around where the tail springs from.
+    tail.add(part(crystalize(new THREE.IcosahedronGeometry(0.03, 0), 0.2), armor()));
+    for (let k = 0; k < 7; k++) {
+      const a = (k / 7) * Math.PI * 2;
+      crystalCluster(tail, Math.sin(a) * 0.018, 0.004, Math.cos(a) * 0.014,
+        [Math.sin(a), 0.9, Math.cos(a) * 0.8 + 0.3], 1, 0.022 + (k % 2) * 0.01, 0, 0.32);
+    }
+    // The tail: overlapping shards climbing up and curving back, each a bit
+    // narrower, with loose strands flicking out to the sides.
+    for (let i = 0; i < 5; i++) {
+      const t = i / 4;
+      const w = 0.026 * (1 - t * 0.6);
+      const y = 0.03 + i * 0.036, z = 0.006 + i * 0.008 + i * i * 0.006; // curve back as it rises
+      const seg = part(shard(w, 0.034 + t * 0.008, w * 0.8), armor(), 0, y, z);
+      seg.rotation.x = 0.15 + t * 0.45;                // tilt back more toward the tip
+      tail.add(seg);
+      if (i === 1 || i === 3) {
+        for (const sx of [-1, 1]) {
+          const flick = part(shard(0.008, 0.026, 0.006), armor(), sx * w * 0.9, y, z + 0.005);
+          flick.rotation.set(0.3, 0, -sx * 0.55);
+          tail.add(flick);
+        }
+      }
+    }
+
+    // Arms: long and slender, set close to the body.
+    for (const [side, s] of [["L", -1], ["R", 1]]) {
+      const shoulder = joints["shoulder" + side] = pivot(torso, s * 0.195 * TORSO_SCALE, 0.555 * TORSO_SCALE, 0);
+      // Shoulder: a faceted crystal cap rounding out the deltoid, covered in
+      // small, mostly upright crystals growing densely over it (no plates).
+      shoulder.add(part(crystalize(new THREE.IcosahedronGeometry(1, 1).scale(0.062, 0.055, 0.06), 0.1), armor(), s * 0.012, 0.0, 0));
+      for (const [ox, oy, oz, n, len] of [
+        [0.0, 0.04, -0.02, 3, 0.034], [0.02, 0.045, 0.02, 3, 0.038], [0.045, 0.025, -0.005, 3, 0.03],
+        [0.055, -0.01, 0.025, 2, 0.024], [0.05, -0.005, -0.03, 2, 0.022], [-0.015, 0.035, 0.035, 2, 0.026],
+      ]) {
+        crystalCluster(shoulder, s * ox, oy, oz, [s * (0.15 + ox * 4), 1, oz * 3], n, len, 0.4);
+      }
+      shoulder.add(shapedLimb(0.3, [0.046, 0.05, 0.047, 0.042, 0.037], MAT.suit));
+      const rerebrace = shapedLimb(0.17, [0.051, 0.054, 0.051, 0.047], armor(), true);             // upper-arm shell
+      rerebrace.position.y = -0.045;
+      shoulder.add(rerebrace);
+      const elbow = joints["elbow" + side] = pivot(shoulder, 0, -0.3, 0);
+      elbow.add(part(new THREE.IcosahedronGeometry(0.038, 0), armor()));                               // elbow joint
+      elbow.add(shapedLimb(0.27, [0.037, 0.043, 0.04, 0.034, 0.028, 0.025], armor(), true));                        // gauntlet
+      crystalCluster(elbow, 0, -0.005, 0.03, [0, 1, 0.45], 2, 0.03, 0.25);                            // elbow spike (up and back)
+      crystalCluster(elbow, s * 0.035, -0.13, 0.005, [s * 0.3, 1, 0.05], 3, 0.038, 0.25, 0.18);        // forearm blades
+      elbow.add(part(crystalize(new THREE.CylinderGeometry(0.036, 0.032, 0.035, 8), 0.12), armor(), 0, -0.25, 0)); // wrist cuff
+      const wrist = joints["wrist" + side] = pivot(elbow, 0, -0.27, 0);                                // hand pivot
+      wrist.add(part(new THREE.BoxGeometry(0.03, 0.065, 0.055), MAT.trim, 0, -0.035, 0));             // palm
+      const fingers = part(new THREE.BoxGeometry(0.026, 0.055, 0.05), MAT.trim, 0, -0.09, -0.008);
+      fingers.rotation.x = 0.35;                                                                       // relaxed curl
+      wrist.add(fingers);
+      wrist.add(part(shard(0.012, 0.022, 0.012), armor(), 0, -0.05, -0.03));                          // knuckle crystal
+      const thumb = part(new THREE.BoxGeometry(0.018, 0.04, 0.018), MAT.trim, -s * 0.0, -0.04, -0.035);
+      thumb.rotation.x = 0.5;
+      wrist.add(thumb);
+    }
+
+    // Legs: long, with shaped thighs and calves.
+    for (const [side, s] of [["L", -1], ["R", 1]]) {
+      const hip = joints["hip" + side] = pivot(rig, s * 0.092, -0.02, 0);
+      hip.add(shapedLimb(0.47, [0.084, 0.083, 0.077, 0.069, 0.06, 0.051, 0.044], MAT.suit));                        // thigh
+      const cuisse = shapedLimb(0.3, [0.088, 0.088, 0.083, 0.075, 0.066, 0.058], armor(), true);  // thigh shell (tapers like the thigh)
+      cuisse.position.y = -0.03;
+      hip.add(cuisse);
+      // Tasset: an angled plate hanging over the outer front of the hip.
+      const tasset = part(crystalize(new THREE.OctahedronGeometry(1, 0).scale(0.06, 0.085, 0.02), 0.2), armor(), s * 0.045, -0.04, -0.07);
+      tasset.rotation.set(0.15, -s * 0.5, s * 0.15);
+      hip.add(tasset);
+      const knee = joints["knee" + side] = pivot(hip, 0, -0.47, 0);
+      knee.add(part(shard(0.045, 0.06, 0.035), armor(), 0, 0, -0.05));                                // knee guard
+      crystalCluster(knee, 0, 0.01, -0.055, [0, 1, -0.4], 3, 0.03, 0.3);                               // knee crystals
+      crystalCluster(knee, s * 0.04, -0.14, -0.01, [s * 0.3, 1, 0], 2, 0.025, 0.25, 0.18);             // shin fins
+      knee.add(shapedLimb(0.43, [0.043, 0.05, 0.054, 0.05, 0.042, 0.034, 0.028, 0.025], armor(), true));                  // greave (calf curve)
+      knee.add(part(crystalize(new THREE.BoxGeometry(0.068, 0.062, 0.155), 0.1), armor(), 0, -0.45, -0.035)); // sabaton (armored boot)
+      const toe = part(shard(0.03, 0.025, 0.06), armor(), 0, -0.455, -0.12);                           // pointed toe cap
+      knee.add(toe);
+    }
+    scene.add(playerMesh);
+
+    // ---- Animation: each frame we pick a target angle for every joint based
+    //      on what the player is doing, then ease the real angles toward the
+    //      targets — so poses blend smoothly instead of snapping. ----
+    const pose = {   // current (smoothed) values
+      lean: 0, bank: 0, bob: 0, headX: 0, tail: 0,
+      shLx: 0, shLz: 0, elL: 0, shRx: 0, shRz: 0, elR: 0,
+      hipL: 0, kneeL: 0, hipR: 0, kneeR: 0,
+    };
+    const goal = { ...pose }; // targets, recomputed every frame
+    let walkPhase = 0, lastYaw = 0, animTime = 0;
+
+    // Rotation reminders (character faces -Z):
+    //   joint.rotation.x > 0 swings a hanging limb FORWARD; knees bend with x < 0.
+    //   rig.rotation.x < 0 leans the body forward; rig.rotation.z < 0 banks right.
+    //   Left arm out to the side = shoulderL.rotation.z < 0 (right arm: > 0).
+    function animateCharacter(dt, boostFrac) {
+      const { vel, mode } = player;
+      animTime += dt;
+      const fwd = vel.x * -Math.sin(yaw) + vel.z * -Math.cos(yaw); // speed along facing
+      const side = vel.x * Math.cos(yaw) - vel.z * Math.sin(yaw);  // speed to the right
+      const flat = Math.hypot(vel.x, vel.z);
+      const yawRate = (yaw - lastYaw) / Math.max(dt, 1e-4);
+      lastYaw = yaw;
+
+      if (mode === "ground") {
+        const walk = Math.min(1, flat / WALK_SPEED);
+        walkPhase += flat * dt * 1.8;
+        const s = Math.sin(walkPhase);
+        Object.assign(goal, {
+          lean: -0.1 * walk, bank: 0, headX: 0.05 * walk, bob: Math.abs(s) * 0.04 * walk,
+          tail: 0.35 + 0.15 * walk + Math.sin(walkPhase * 2) * 0.08 * walk,  // bounces with each step
+          hipL: s * 0.7 * walk, hipR: -s * 0.7 * walk,
+          kneeL: -(0.1 + 0.7 * Math.max(0, -s)) * walk, kneeR: -(0.1 + 0.7 * Math.max(0, s)) * walk,
+          shLx: -s * 0.5 * walk, shRx: s * 0.5 * walk, shLz: -0.08, shRz: 0.08,
+          // Elbows: relaxed bend at rest; the arm swinging forward bends more.
+          elL: 0.35 + 0.3 * walk + Math.max(0, -s) * 0.6 * walk,
+          elR: 0.35 + 0.3 * walk + Math.max(0, s) * 0.6 * walk,
+        });
+      } else if (mode === "air") {
+        // Jump: tuck the knees, throw the arms out for balance.
+        Object.assign(goal, {
+          lean: -0.1, bank: 0, headX: 0.1, bob: 0, tail: 0.6,
+          hipL: 0.6, hipR: 0.3, kneeL: -1.0, kneeR: -0.7,
+          shLx: -0.2, shRx: -0.2, shLz: -0.7, shRz: 0.7, elL: 1.0, elR: 0.8,
+        });
+      } else {
+        // Flying. `go` = how much we're "flying forward" (0 hover … 1 full boost).
+        const go = Math.min(1, Math.max(0, fwd / FLY_SPEED) * 0.55 + boostFrac * 0.45);
+        // Lean into the flight path, following where you look (dive / climb).
+        const lean = Math.min(0.35, Math.max(-2.2, -go * (1.25 - pitch * 0.9) + 0.25 * Math.max(0, -fwd / FLY_SPEED)));
+        const sway = Math.sin(animTime * 1.6);
+        Object.assign(goal, {
+          lean,
+          bank: Math.max(-0.7, Math.min(0.7, -side / FLY_SPEED * 0.45 + yawRate * 0.12 * go)),
+          headX: -lean * 0.6,                       // keep the head looking ahead
+          tail: 0.35 + go * 0.85 + sway * 0.08 * (1 - go),     // sways in a hover, sweeps back at speed
+          bob: Math.sin(animTime * 2) * 0.05 * (1 - go),
+          // Hover: knees loosely bent, legs dangling. Fast: legs trail, one bent.
+          hipL: 0.25 * (1 - go) + sway * 0.06 * (1 - go), hipR: 0.15 * (1 - go) - sway * 0.06 * (1 - go),
+          kneeL: -0.5 * (1 - go) - 0.1 * go, kneeR: -0.35 * (1 - go) - 0.45 * go,
+          // Hover: arms out for balance. Fast: swept back along the body.
+          shLx: 0.1 * (1 - go) - 0.45 * go, shRx: 0.1 * (1 - go) - 0.45 * go,
+          shLz: -0.4 * (1 - go) - 0.15 * go, shRz: 0.4 * (1 - go) + 0.15 * go,
+          // Hover: forearms float up, bent ~45°, drifting slightly. Fast: nearly straight.
+          elL: (0.8 + sway * 0.12) * (1 - go) + 0.15 * go, elR: (0.7 - sway * 0.12) * (1 - go) + 0.15 * go,
+        });
+      }
+
+      const k = 1 - Math.exp(-10 * dt);
+      for (const key in pose) pose[key] += (goal[key] - pose[key]) * k;
+
+      rig.position.y = HIP_Y + pose.bob;
+      rig.rotation.set(pose.lean, 0, pose.bank);
+      joints.head.rotation.x = pose.headX;
+      joints.ponytail.rotation.x = pose.tail;   // 0 = straight up; positive tilts it back (+Z)
+      joints.shoulderL.rotation.set(pose.shLx, 0, pose.shLz);
+      joints.shoulderR.rotation.set(pose.shRx, 0, pose.shRz);
+      joints.elbowL.rotation.x = pose.elL;
+      joints.elbowR.rotation.x = pose.elR;
+      joints.hipL.rotation.x = pose.hipL;
+      joints.hipR.rotation.x = pose.hipR;
+      joints.kneeL.rotation.x = pose.kneeL;
+      joints.kneeR.rotation.x = pose.kneeR;
+    }
+
+    const player = {
+      pos: new THREE.Vector3(0, heightAt(0, 0), 0),
+      vel: new THREE.Vector3(),
+      mode: "ground", // "ground" | "air" (jumping/falling) | "fly" (hovering)
+    };
+
+    // ---------------------------------------------------------------------
+    // 6. Input: pointer lock for mouse-look, a Set of held keys.
+    // ---------------------------------------------------------------------
+    // Player settings (edited in menu panel 1), remembered between visits.
+    const SETTINGS_KEY = "chasmRun.settings";
+    const settings = { sensitivity: 1, invertY: false, fov: 75, showHud: true };
+    try { Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}")); } catch {}
+    const saveSettings = () => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+
+    let activePanel = 0; // which side panel is open (0 = none), see section 9
+
+    const overlay = document.getElementById("overlay");
+    const crosshair = document.getElementById("crosshair");
+    overlay.addEventListener("click", () => renderer.domElement.requestPointerLock());
+    // Clicking the world (with the mouse free) closes any panel and resumes.
+    renderer.domElement.addEventListener("click", () => {
+      if (document.pointerLockElement === renderer.domElement) return;
+      if (activePanel) togglePanel(0);
+      renderer.domElement.requestPointerLock();
+    });
+    // "Click to play" shows only when the mouse is free AND no panel is open.
+    function refreshOverlay() {
+      const locked = document.pointerLockElement === renderer.domElement;
+      overlay.classList.toggle("hidden", locked || activePanel !== 0);
+      crosshair.style.display = activePanel ? "none" : "";
+    }
+    document.addEventListener("pointerlockchange", refreshOverlay);
+
+    let yaw = 0;       // left/right look angle (radians); 0 = facing -Z, toward the sunset
+    let pitch = 0.05;  // up/down look angle
+    document.addEventListener("mousemove", (ev) => {
+      if (document.pointerLockElement !== renderer.domElement) return;
+      const k = 0.0025 * settings.sensitivity;
+      yaw -= ev.movementX * k;
+      pitch -= ev.movementY * k * (settings.invertY ? -1 : 1);
+      pitch = Math.max(-1.5, Math.min(1.5, pitch)); // don't let the view flip over
+    });
+
+    const keys = new Set();
+    let firstPerson = false; // start in the behind-the-character camera
+    let spaceDownAt = 0;     // when Space went down (ms), for tap-vs-hold
+    let jumpPressed = false; // set on the frame Space goes DOWN (a "tap"), consumed in update()
+    document.addEventListener("keydown", (ev) => {
+      // Number keys open/close the side panels (section 9).
+      const digit = /^Digit([1-9])$/.exec(ev.code);
+      if (digit && !ev.repeat && !ev.ctrlKey && !ev.altKey && !ev.metaKey) { togglePanel(Number(digit[1])); return; }
+      // While a panel is open the game ignores keys (Esc closes the panel).
+      if (activePanel) { if (ev.code === "Escape") togglePanel(0); return; }
+      if (ev.code === "Space") ev.preventDefault();
+      if (ev.code === "Space" && !ev.repeat) { jumpPressed = true; spaceDownAt = performance.now(); }
+      if (ev.code === "KeyV" && !ev.repeat) firstPerson = !firstPerson;
+      keys.add(ev.code);
+    });
+    document.addEventListener("keyup", (ev) => keys.delete(ev.code));
+    window.addEventListener("blur", () => keys.clear()); // avoid "stuck" keys after alt-tab
+
+    // ---------------------------------------------------------------------
+    // 7. Movement. Three modes:
+    //    ground — walk; tap Space to jump.
+    //    air    — a normal jump arc with gravity. Hold Space past
+    //             HOLD_TO_FLY seconds (on the ground or mid-jump) to lift off.
+    //    fly    — hover: no gravity. Space rises, Shift sinks, W flies where
+    //             you look. Let go of everything and you drift to a stop.
+    //             Sinking onto the ground (or a rock top) lands you.
+    //
+    //    Instead of raw accelerations we "steer" the velocity toward a target
+    //    velocity each frame: vel.lerp(target, 1 - e^(-rate·dt)). Higher rate
+    //    = snappier. It's frame-rate independent and easy to tune.
+    // ---------------------------------------------------------------------
+    const WALK_SPEED = 7;
+    const GROUND_RESPONSE = 10; // how snappy walking is
+    const AIR_CONTROL = 3;      // steering while jumping (weaker than on the ground)
+    const GRAVITY = 25;
+    const JUMP_SPEED = 9;
+
+    const HOLD_TO_FLY = 0.2;    // seconds Space must be held to start flying
+    const FLY_SPEED = 14;       // max speed from WASD while flying
+    const RISE_SPEED = 8;       // Space held
+    const SINK_SPEED = 8;       // Shift held
+    const FLY_RESPONSE = 4;     // how fast you reach your target speed with input held
+    const FLY_DRIFT = 2;        // how fast you drift to a stop with no input (lower = floatier)
+    const HOP_SPEED = 6;        // a Space TAP while flying gives this upward burst
+
+    const BOOST_SPEED = 40;     // top speed while holding F (flying only)
+    const BOOST_RESPONSE = 1.5; // wind-up: lower = takes longer to reach full boost
+    const BOOST_COAST = 1.2;    // how fast you slow back down after letting go of F
+    const FOV_NORMAL = 75;      // camera field of view (degrees)…
+    const FOV_BOOST = 92;       // …widens with speed during boost, for a rush of speed
+    let boosting = false;
+
+    const WORLD_RADIUS = 165;   // invisible wall, well inside the rim and mesas
+    const CEILING = 120;
+
+    const forward = new THREE.Vector3();
+    const right = new THREE.Vector3();
+    const wish = new THREE.Vector3();
+    const target = new THREE.Vector3();
+    const lookDir = new THREE.Vector3();
+
+    function updateLookDir() {
+      lookDir.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+    }
+
+    function update(dt) {
+      const { pos, vel } = player;
+      updateLookDir();
+
+      // --- Space: tap = jump/hop, hold = fly ---
+      // Measured in real time (not game frames), so a laggy frame can't shorten the hold.
+      const spaceHeld = keys.has("Space") ? (performance.now() - spaceDownAt) / 1000 : 0;
+      if (jumpPressed) {
+        if (player.mode === "ground") { vel.y = JUMP_SPEED; player.mode = "air"; }
+        else if (player.mode === "fly") { vel.y = Math.max(vel.y, 0) + HOP_SPEED; }
+        jumpPressed = false;
+      }
+      if (spaceHeld > HOLD_TO_FLY && player.mode !== "fly") player.mode = "fly";
+
+      const rising = keys.has("Space");
+      const sinking = keys.has("ShiftLeft") || keys.has("ShiftRight");
+
+      // --- Which way do WASD point? Flying: along the full look direction
+      //     (look up + W = climb). Walking: flat, using yaw only. ---
+      if (player.mode === "fly") forward.copy(lookDir);
+      else forward.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+      right.set(Math.cos(yaw), 0, -Math.sin(yaw));
+      wish.set(0, 0, 0);
+      if (keys.has("KeyW")) wish.add(forward);
+      if (keys.has("KeyS")) wish.sub(forward);
+      if (keys.has("KeyD")) wish.add(right);
+      if (keys.has("KeyA")) wish.sub(right);
+      const moving = wish.lengthSq() > 0;
+      if (moving) wish.normalize();
+
+      boosting = player.mode === "fly" && keys.has("KeyF");
+
+      if (player.mode === "fly") {
+        let rate;
+        if (boosting) {
+          // Boost: rocket toward BOOST_SPEED along your WASD direction — or,
+          // with no WASD held, straight where you're looking. The low
+          // BOOST_RESPONSE means it takes a moment to wind up (momentum).
+          target.copy(moving ? wish : lookDir).multiplyScalar(BOOST_SPEED);
+          rate = BOOST_RESPONSE;
+        } else {
+          target.copy(wish).multiplyScalar(FLY_SPEED);
+          // Still faster than normal flight = coasting out of a boost: bleed
+          // speed off gently instead of slamming on the brakes.
+          if (vel.length() > FLY_SPEED + 0.5) rate = BOOST_COAST;
+          else rate = moving || rising || sinking ? FLY_RESPONSE : FLY_DRIFT;
+        }
+        if (rising) target.y += RISE_SPEED;
+        if (sinking) target.y -= SINK_SPEED;
+        vel.lerp(target, 1 - Math.exp(-rate * dt));
+      } else {
+        // Ground & air: steer horizontally, gravity pulls down.
+        target.set(wish.x * WALK_SPEED, 0, wish.z * WALK_SPEED);
+        const rate = player.mode === "ground" ? GROUND_RESPONSE : moving ? AIR_CONTROL : 0;
+        const k = 1 - Math.exp(-rate * dt);
+        vel.x += (target.x - vel.x) * k;
+        vel.z += (target.z - vel.z) * k;
+        vel.y -= GRAVITY * dt;
+      }
+
+      pos.addScaledVector(vel, dt);
+
+      // --- Terrain collision ---
+      const ground = heightAt(pos.x, pos.z);
+      if (pos.y <= ground) {
+        pos.y = ground;
+        if (vel.y < 0) vel.y = 0;
+        // Jumps always land. Flying only lands if you're deliberately sinking —
+        // skimming a dune while flying just slides you up over it.
+        if (player.mode === "air" || (player.mode === "fly" && sinking)) player.mode = "ground";
+      } else if (player.mode === "ground") {
+        // Walking downhill: stick to the slope instead of bouncing into "air".
+        if (pos.y - ground < 0.3 && vel.y <= 0) pos.y = ground;
+        else player.mode = "air"; // walked off something
+      }
+
+      // --- Rock collision: treat the player as a vertical capsule and push
+      //     it out of any rock sphere it overlaps. ---
+      const segBottom = pos.y + PLAYER_RADIUS, segTop = pos.y + PLAYER_HEIGHT - PLAYER_RADIUS;
+      for (const col of colliders) {
+        const reach = col.r + PLAYER_RADIUS;
+        const dx = pos.x - col.x, dz = pos.z - col.z;
+        if (dx * dx + dz * dz > reach * reach) continue; // cheap early-out
+        // Closest point on the capsule's center line to the rock's center:
+        const cy = Math.min(segTop, Math.max(segBottom, col.y));
+        const dy = cy - col.y;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist >= reach || dist === 0) continue;
+        const nx = dx / dist, ny = dy / dist, nz = dz / dist; // push direction
+        const push = reach - dist;
+        pos.x += nx * push; pos.y += ny * push; pos.z += nz * push;
+        const vn = vel.x * nx + vel.y * ny + vel.z * nz;
+        if (vn < 0) { vel.x -= nx * vn; vel.y -= ny * vn; vel.z -= nz * vn; } // cancel motion INTO the rock
+        // Pushed mostly upward = standing on top of it.
+        if (ny > 0.6 && (player.mode === "air" || (player.mode === "fly" && sinking))) player.mode = "ground";
+        if (ny > 0.6 && player.mode === "ground") vel.y = Math.max(vel.y, 0);
+      }
+
+      // --- World limits ---
+      const r = Math.hypot(pos.x, pos.z);
+      if (r > WORLD_RADIUS) { pos.x *= WORLD_RADIUS / r; pos.z *= WORLD_RADIUS / r; }
+      if (pos.y > CEILING) { pos.y = CEILING; vel.y = Math.min(vel.y, 0); }
+    }
+
+    // ---------------------------------------------------------------------
+    // 8. Camera: close behind the character (default), or first-person (V).
+    // ---------------------------------------------------------------------
+    const CAM_DIST = 3.2 * CHAR_SCALE;   // how far behind the character
+    const CAM_UP = 0.9 * CHAR_SCALE;     // how far above the anchor — keeps the crosshair just over the head
+    const CAM_ANCHOR = 1.3 * CHAR_SCALE; // the point on the character (height above feet) the camera orbits
+    function updateCamera(dt) {
+      const { pos, vel } = player;
+      const boostFrac = Math.min(1, Math.max(0, (vel.length() - FLY_SPEED) / (BOOST_SPEED - FLY_SPEED)));
+
+      playerMesh.position.copy(pos);
+      playerMesh.rotation.y = yaw;
+      playerMesh.visible = !firstPerson;
+      animateCharacter(dt, boostFrac);
+
+      if (firstPerson) {
+        camera.position.set(pos.x, pos.y + EYE_HEIGHT, pos.z);
+      } else {
+        // Orbit: start at the anchor, back off opposite the look direction, lift up.
+        camera.position.set(pos.x, pos.y + CAM_ANCHOR, pos.z).addScaledVector(lookDir, -CAM_DIST);
+        camera.position.y += CAM_UP;
+        camera.position.y = Math.max(camera.position.y, heightAt(camera.position.x, camera.position.z) + 0.4);
+      }
+      camera.lookAt(camera.position.x + lookDir.x, camera.position.y + lookDir.y, camera.position.z + lookDir.z);
+      sky.position.copy(camera.position); // the sky is always "infinitely" far away
+
+      // FOV kick: widen the view as speed climbs above normal flight speed.
+      const fov = settings.fov + (FOV_BOOST - FOV_NORMAL) * boostFrac; // base FOV comes from settings
+      if (Math.abs(camera.fov - fov) > 0.01) {
+        camera.fov += (fov - camera.fov) * (1 - Math.exp(-8 * dt));
+        camera.updateProjectionMatrix(); // needed whenever fov changes
+      }
+    }
+
+    // ---------------------------------------------------------------------
+    // 9. Menu panels: icons top-left toggle side panels. Opening one frees
+    //    the mouse (so you can click in it); the world keeps running.
+    // ---------------------------------------------------------------------
+    const panels = { 1: document.getElementById("panel-1"), 2: document.getElementById("panel-2") };
+    const iconButtons = [...document.querySelectorAll("#icons button")];
+
+    function togglePanel(n) {
+      activePanel = n === activePanel || !panels[n] ? 0 : n; // same number again = close
+      for (const [k, el] of Object.entries(panels)) el.classList.toggle("open", Number(k) === activePanel);
+      iconButtons.forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.panel) === activePanel)));
+      if (activePanel) {
+        keys.clear();                                     // let go of any held movement keys
+        if (document.pointerLockElement) document.exitPointerLock();
+      }
+      if (activePanel === 2) previewAngle = 0;            // preview starts facing her front
+      refreshOverlay();
+    }
+    iconButtons.forEach((b) => b.addEventListener("click", () => togglePanel(Number(b.dataset.panel))));
+    document.getElementById("resume").addEventListener("click", () => {
+      togglePanel(0);
+      renderer.domElement.requestPointerLock();
+    });
+
+    // ---- Panel 1: settings controls, two-way bound to `settings`. ----
+    function applySettings() {
+      document.getElementById("hud").style.display = settings.showHud ? "" : "none";
+      document.getElementById("fov-out").textContent = settings.fov + "°";
+      document.getElementById("sens-out").textContent = settings.sensitivity.toFixed(1) + "×";
+    }
+    function bindSetting(id, key, prop, parse) {
+      const el = document.getElementById(id);
+      el[prop] = settings[key];
+      el.addEventListener("input", () => { settings[key] = parse(el[prop]); saveSettings(); applySettings(); });
+    }
+    bindSetting("set-sens", "sensitivity", "value", Number);
+    bindSetting("set-invert", "invertY", "checked", Boolean);
+    bindSetting("set-fov", "fov", "value", Number);
+    bindSetting("set-hud", "showHud", "checked", Boolean);
+    applySettings();
+
+    // ---- Panel 2: armor swatches + a live 3D preview. The preview is a
+    //      second render of the same scene from an orbiting camera, drawn
+    //      only inside the #preview box (the "scissor" rectangle). ----
+    document.getElementById("swatches").innerHTML =
+      CHERRY.map((hex) => `<i style="background:#${hex.toString(16).padStart(6, "0")}"></i>`).join("");
+
+    const previewEl = document.getElementById("preview");
+    const previewCam = new THREE.PerspectiveCamera(30, 1, 0.05, 1500);
+    let previewAngle = 0;
+    function renderPreview(dt) {
+      if (activePanel !== 2) return;
+      const r = previewEl.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) return;
+      previewAngle += dt * 0.5;
+      const p = player.pos;
+      const a = yaw + Math.PI + previewAngle; // yaw + pi = in front of her
+      previewCam.aspect = r.width / r.height;
+      previewCam.updateProjectionMatrix();
+      previewCam.position.set(p.x + Math.sin(a) * 3.6 * CHAR_SCALE, p.y + 1.25 * CHAR_SCALE, p.z + Math.cos(a) * 3.6 * CHAR_SCALE);
+      previewCam.lookAt(p.x, p.y + 0.95 * CHAR_SCALE, p.z);
+
+      const wasVisible = playerMesh.visible;
+      playerMesh.visible = true;                          // show her even in first-person mode
+      sky.position.copy(previewCam.position);
+      const y = window.innerHeight - r.bottom;            // WebGL measures from the bottom
+      renderer.setScissorTest(true);
+      renderer.setScissor(r.left, y, r.width, r.height);
+      renderer.setViewport(r.left, y, r.width, r.height);
+      renderer.render(scene, previewCam);
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, window.innerWidth, window.innerHeight);
+      sky.position.copy(camera.position);
+      playerMesh.visible = wasVisible;
+    }
+
+    // ---------------------------------------------------------------------
+    // 10. The game loop.
+    // ---------------------------------------------------------------------
+    const hud = document.getElementById("hud");
+    const clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05); // clamp so a tab switch doesn't teleport you
+      update(dt);
+      updateCamera(dt);
+      const p = player.pos;
+      sun.position.copy(p).addScaledVector(SUN_DIR, 150);
+      sun.target.position.copy(p);
+      hud.textContent =
+        `${player.mode}${boosting ? " · BOOST" : ""} · ${firstPerson ? "first-person" : "chase"} cam · ` +
+        `altitude ${(p.y - heightAt(p.x, p.z)).toFixed(1)} · speed ${player.vel.length().toFixed(1)}`;
+      renderer.render(scene, camera);
+      renderPreview(dt);
+    }
+    animate();
+
+    // Debug handle: poke at the game from the browser console, e.g. chasm.pose or chasm.player.pos
+    window.chasm = { togglePanel, settings, player, pose, joints, rig, camera, scene, renderer, playerMesh, setView: (y, p) => { yaw = y; pitch = p; } };
+
+    window.addEventListener("resize", () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
