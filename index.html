@@ -12,7 +12,27 @@
       background: rgba(20, 8, 4, 0.55); color: #f3e2d4; cursor: pointer; text-align: center; line-height: 1.7;
     }
     #overlay.hidden { display: none; }
-    #hud { position: fixed; left: 12px; bottom: 10px; color: #f3e2d4; font-size: 12px; opacity: 0.85; pointer-events: none; text-shadow: 0 1px 2px #000; }
+    #hud { position: fixed; left: 38px; bottom: 46px; color: #f3e2d4; font-size: 12px; opacity: 0.85; pointer-events: none; text-shadow: 0 1px 2px #000; }
+
+    /* ---- Gauges, bottom left: the crystal energy bar standing upright in
+       the corner, the health bar lying along the bottom beside it. ---- */
+    #gauges { position: fixed; left: 12px; bottom: 12px; display: flex; align-items: flex-end; gap: 10px; pointer-events: none; z-index: 5; }
+    #gauges .label { font: 600 10px/1 system-ui, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(255, 255, 255, 0.7); text-shadow: 0 1px 2px #000; }
+    #gauges .col { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+    #gauges .row { display: flex; flex-direction: column; gap: 5px; }
+    .gauge {
+      position: relative; overflow: hidden; border-radius: 6px;
+      background: rgba(24, 10, 16, 0.55); border: 1px solid rgba(255, 255, 255, 0.3); backdrop-filter: blur(4px);
+    }
+    .gauge i { position: absolute; display: block; }
+    #health-bar { width: 200px; height: 12px; }
+    #health-bar i { left: 0; top: 0; bottom: 0; width: 100%; background: linear-gradient(90deg, #8e0c28, #e0244a); }
+    #crystal-bar { width: 14px; height: 120px; }
+    #crystal-bar i {
+      left: 0; right: 0; bottom: 0; height: 100%;
+      background: linear-gradient(0deg, #e8476a, #ffb8cc 70%, #fff); box-shadow: 0 0 10px rgba(255, 184, 204, 0.8);
+    }
+    #crystal-bar.spent { border-color: rgba(255, 120, 150, 0.9); } /* flashes when there isn't enough to use */
     #crosshair {
       position: fixed; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px;
       border-radius: 50%; background: rgba(255, 240, 220, 0.8); pointer-events: none;
@@ -82,6 +102,7 @@
       Space: tap to jump · hold to fly up &nbsp;·&nbsp; Shift: sink / land<br />
       F (hold, while flying): boost &nbsp;·&nbsp;
       V: toggle camera &nbsp;·&nbsp; Esc: release mouse<br />
+      Left-click: slash (hold Q: energy slash) &nbsp;·&nbsp; Right-click (hold): energy beam<br />
       1: menu &nbsp;·&nbsp; 2: character
     </div>
   </div>
@@ -146,13 +167,17 @@
     </section>
     <section>
       <h3>Abilities</h3>
-      <dl><dt>Hover</dt><dd>hold Space</dd><dt>Boost</dt><dd>hold F</dd></dl>
+      <dl><dt>Hover</dt><dd>hold Space</dd><dt>Boost</dt><dd>hold F</dd><dt>Energy beam</dt><dd>hold right-click (drains crystal energy)</dd><dt>Energy slash</dt><dd>hold Q while slashing (costs crystal energy)</dd></dl>
     </section>
     <section><h3>Weapons</h3><dl><dt>Crystal sword</dt><dd>left-click: 4-hit combo (click again mid-slash to chain)</dd></dl></section>
     <section><h3>Spells</h3><p class="soon">Coming soon</p></section>
   </aside>
   <div id="crosshair"></div>
   <div id="hud"></div>
+  <div id="gauges">
+    <div class="col"><span class="label" title="Crystal energy (placeholder name)">✦</span><div id="crystal-bar" class="gauge" title="Crystal energy"><i></i></div></div>
+    <div class="row"><span class="label">Health</span><div id="health-bar" class="gauge" title="Health"><i></i></div></div>
+  </div>
 
   <!-- An import map lets us `import * as THREE from "three"` straight from a CDN — no build step. -->
   <script type="importmap">
@@ -743,6 +768,7 @@
       const fingers = part(new THREE.BoxGeometry(0.026, 0.055, 0.05), MAT.trim, 0, -0.09, -0.008);
       fingers.rotation.x = 0.35;                                                                       // relaxed curl
       wrist.add(fingers);
+      joints["fingers" + side] = fingers;                                                              // opened flat for the beam
       wrist.add(part(shard(0.012, 0.022, 0.012), armor(), 0, -0.05, -0.03));                          // knuckle crystal
       const thumb = part(new THREE.BoxGeometry(0.018, 0.04, 0.018), MAT.trim, -s * 0.0, -0.04, -0.035);
       thumb.rotation.x = 0.5;
@@ -836,6 +862,7 @@
     const pose = {   // current (smoothed) values
       lean: 0, bank: 0, bob: 0, headX: 0, tail: 0, twist: 0,
       pullX: 0, pullY: 0, pullZ: 0,                 // a slash dragging her whole body after the sword
+      palm: 0,                                      // 0 relaxed hands … 1 palms open, facing forward (the beam)
       shLx: 0, shLz: 0, elL: 0, shRx: 0, shRz: 0, elR: 0,
       hipL: 0, hipLz: 0, kneeL: 0, hipR: 0, hipRz: 0, kneeR: 0,
     };
@@ -847,10 +874,37 @@
     const vX = new THREE.Vector3(), vY = new THREE.Vector3(), vZ = new THREE.Vector3();
     const REST_EDGE = new THREE.Vector3(0, 0, -1); // at rest the cutting edge faces forward
 
+    // ---- Health and crystal energy (placeholder name), shown by the
+    //      gauges in the bottom-left. Health isn't used yet. Crystal energy
+    //      powers the beam (drains while firing) and energy slashes (a cost
+    //      per slash); it refills quickly once she stops using it. All
+    //      placeholder numbers until the real mechanics are worked out. ----
+    const ENERGY_MAX = 100;
+    const BEAM_DRAIN = 14;          // per second of firing (≈7 s from full)
+    const BEAM_MIN_START = 8;       // needed to start firing
+    const ENERGY_SLASH_COST = 12;   // per energy slash
+    const ENERGY_REGEN = 45;        // per second (≈2 s from empty)…
+    const REGEN_DELAY = 0.35;       // …starting this long after she last used any
+    const stats = { health: 100, healthMax: 100, energy: ENERGY_MAX, sinceUse: 99, flash: 0 };
+    const crystalBar = document.getElementById("crystal-bar"), crystalFill = crystalBar.querySelector("i");
+    const healthFill = document.querySelector("#health-bar i");
+    function spendEnergy(amount) { stats.energy = Math.max(0, stats.energy - amount); stats.sinceUse = 0; }
+    function energyShort() { stats.flash = 0.3; } // not enough: flash the gauge
+    function updateEnergy(dt) {
+      stats.sinceUse += dt;
+      if (stats.sinceUse > REGEN_DELAY) stats.energy = Math.min(ENERGY_MAX, stats.energy + ENERGY_REGEN * dt);
+      stats.flash = Math.max(0, stats.flash - dt);
+      crystalFill.style.height = (100 * stats.energy / ENERGY_MAX).toFixed(1) + "%";
+      crystalBar.classList.toggle("spent", stats.flash > 0);
+      healthFill.style.width = (100 * stats.health / stats.healthMax).toFixed(1) + "%";
+    }
+
     // ---- Sword attacks: a four-hit left-click combo. ----
     // Clicking starts slash 1. Clicking again WHILE a slash is playing
     // queues the next one, which starts the moment the current one ends;
-    // otherwise the combo ends there. After slash 4 it starts over.
+    // clicking within CHAIN_WINDOW (1 s) after it ends also carries on to
+    // the next one. Any later and it starts over; after slash 4 it always
+    // starts over.
     // Each slash sweeps the blade around `axis` (rig space: +X her right,
     // +Y up, -Z forward) from direction `from` through `sweep` radians,
     // while the right arm moves between two poses [shoulder x, shoulder z,
@@ -859,49 +913,90 @@
     // it points. `legs` is the stance she strikes for the slash:
     // [hipL fwd, hipL out, kneeL, hipR fwd, hipR out, kneeR] (out: left leg
     // < 0, right leg > 0; knees bend < 0). `lean` adds extra forward/back
-    // tip; `rise` [start, end] lifts her whole body (body units); `reach`
+    // tip; `hold` = seconds she freezes in the finishing pose after the
+    // swing (a stylish beat; a queued slash waits for it, and the chain
+    // window starts after it); `rise` [start, end] lifts her whole body (body units); `reach`
     // scales how far the slash line extends; `slashFrom` delays the sweep
     // (the spin's wind-up); `spin` turns her a full circle during the move.
     const SLASHES = [
+      // A gently descending sweep: from up past her right shoulder (about
+      // +33°), across in front of her, angling down to her left. The arc's
+      // plane is tipped 20° about the forward axis (right side up), and
+      // `from` sits ~5° above that plane, lifting the whole arc a touch.
       // The right leg kicks out straight to balance the cut; the left tucks.
-      { name: "right to left", dur: 0.34, axis: [0.2, 1, 0], from: [1, 0.15, -0.35], sweep: 2.7,
-        arm: [[1.3, 1.1, 0.35], [1.45, -0.55, 0.2]], legs: [0.5, -0.05, -1.1, 0.1, 0.6, -0.05] },
-      // The mirror: left leg out, right tucked.
-      { name: "left to right", dur: 0.34, axis: [-0.2, 1, 0], from: [-1, 0.1, -0.35], sweep: -2.7,
-        arm: [[1.45, -0.6, 0.3], [1.3, 1.1, 0.2]], legs: [0.1, -0.6, -0.05, 0.5, 0.05, -1.1] },
+      { name: "right to left", dur: 0.34, hold: 0.1, axis: [-0.34, 0.94, 0], from: [0.907, 0.62, -0.3], sweep: 2.7,
+        arm: [[1.4, 1.35, 0.3], [1.3, -0.55, 0.2]], legs: [0.5, -0.05, -1.1, 0.1, 0.6, -0.05] },
+      // The mirror of slash 1: from up past her left shoulder (about +33°),
+      // across in front of her, angling down to her right. It crosses
+      // slash 1 in front of her, so the two together trace a lemniscate
+      // (∞): the blade rising from slash 1's low-left finish to this one's
+      // high-left start makes the left loop. Arc plane tipped 20° the other
+      // way (left side up). Left leg out, right tucked.
+      { name: "left to right", dur: 0.34, hold: 0.1, axis: [0.34, 0.94, 0], from: [-0.907, 0.62, -0.3], sweep: -2.7,
+        arm: [[1.8, -0.65, 0.35], [1.2, 1.1, 0.2]], legs: [0.1, -0.6, -0.05, 0.5, 0.05, -1.1] },
       // The chop: wound up high overhead (blade reaching back behind her
       // head, arm straight up), brought down along her centre line; she
       // rises into the wind-up, then drops with the cut, both knees
       // snapping up, crunching into it.
-      { name: "top to bottom", dur: 0.42, axis: [1, 0, 0], from: [0.03, 1, 0.55], sweep: -3.4,
+      { name: "top to bottom", dur: 0.42, hold: 0.14, axis: [1, 0, 0], from: [0.03, 1, 0.55], sweep: -3.4,
         arm: [[3.0, 0.06, 0.2], [0.45, 0.05, 0.1]], lean: [0.3, -0.4], rise: [0.12, -0.06], reach: 1.15,
         legs: [0.95, -0.1, -1.5, 0.75, 0.1, -1.3] },
       // The finisher, the power slash: spin, then a rising cut from low
       // down to high overhead, ending with the blade past vertical and her
       // whole body lifted after it; legs straight down and together, pointed.
-      { name: "spin, bottom to top (power slash)", dur: 0.62, axis: [1, 0, 0], from: [0.1, -1, 0.15], sweep: 3.4,
+      { name: "spin, bottom to top (power slash)", dur: 0.62, hold: 0.22, axis: [1, 0, 0], from: [0.1, -1, 0.15], sweep: 3.4,
         spin: true, slashFrom: 0.4,
         arm: [[0.2, 0.3, 0.2], [3.05, 0.15, 0.1]], lean: [-0.25, 0.35], rise: [-0.05, 0.24], reach: 1.45,
         legs: [-0.05, 0.06, -0.05, -0.05, -0.06, -0.05] },
-    ].map((s) => ({ ...s, axisV: new THREE.Vector3(...s.axis).normalize(), fromV: new THREE.Vector3(...s.from).normalize() }));
-    const combo = { step: -1, t: 0, queued: false }; // step = index into SLASHES, -1 = not attacking
+    ].map((s) => s.path
+      ? (() => {
+          // Curved path: a quadratic curve through start, middle and end
+          // (control point solved so it passes through the middle), each
+          // point pushed back onto the unit sphere.
+          const [p0, pm, p2] = s.path.map((p) => new THREE.Vector3(...p).normalize());
+          const c = pm.clone().multiplyScalar(2).addScaledVector(p0, -0.5).addScaledVector(p2, -0.5);
+          return { ...s, p0, c, p2 };
+        })()
+      : { ...s, axisV: new THREE.Vector3(...s.axis).normalize(), fromV: new THREE.Vector3(...s.from).normalize() });
+    const pathPoint = (s, e, out) => out.copy(s.p0).multiplyScalar((1 - e) * (1 - e))
+      .addScaledVector(s.c, 2 * e * (1 - e)).addScaledVector(s.p2, e * e).normalize();
+    const pathAhead = new THREE.Vector3();
+    // `step` = index into SLASHES (-1 = not attacking). After a slash ends
+    // the combo stays open for CHAIN_WINDOW seconds: a click then carries
+    // on to the next slash instead of starting over.
+    const CHAIN_WINDOW = 1.0;
+    const combo = { step: -1, t: 0, queued: false, next: 0, window: 0, energy: false };
     function attackClick() {
-      if (combo.step < 0) startSlash(0);
+      if (beam.active) return;  // hands are busy firing
+      if (combo.step < 0) startSlash(combo.window > 0 ? combo.next : 0);
       else if (combo.step < SLASHES.length - 1) combo.queued = true;
     }
     function startSlash(i) {
       combo.step = i; combo.t = 0; combo.queued = false;
+      // Energy slash: Q held as the slash starts, and enough crystal energy.
+      combo.energy = false;
+      if (keys.has("KeyQ")) {
+        if (stats.energy >= ENERGY_SLASH_COST) { spendEnergy(ENERGY_SLASH_COST); combo.energy = true; }
+        else energyShort();
+      }
       // Each slash draws its own trail; the last one keeps drifting and
       // fading in the other, so chained arcs never join up.
       activeTrail = (activeTrail + 1) % trails.length;
       trails[activeTrail].samples.length = 0;
+      trails[activeTrail].energy = combo.energy;
     }
     function updateCombo(dt) {
-      if (combo.step < 0) return;
+      if (combo.step < 0) { combo.window = Math.max(0, combo.window - dt); return; }
       combo.t += dt;
-      if (combo.t >= SLASHES[combo.step].dur) {
+      const cur = SLASHES[combo.step];
+      if (combo.t >= cur.dur + (cur.hold || 0)) {   // swing, then the held finish
         if (combo.queued) startSlash(combo.step + 1);
-        else combo.step = -1;
+        else {
+          // Leave the chain open, unless that was the finisher.
+          combo.next = combo.step + 1;
+          combo.window = combo.next < SLASHES.length ? CHAIN_WINDOW : 0;
+          combo.step = -1;
+        }
       }
     }
     // How much her body follows the blade mid-slash: `turn` = fraction of
@@ -920,26 +1015,37 @@
     // well past the real blade — from halfway up the blade out to
     // SLASH_REACH blade-lengths beyond the tip. Each slice of it, once cut,
     // keeps drifting outward (SLASH_DRIFT) as it fades over SLASH_LIFE
-    // seconds: the start of the energy waves to come. Three rows of
-    // vertices per slice: inner (dim), core (brightest, near the outer
-    // edge), outer rim (soft). Additive, so fading to black = invisible.
+    // seconds: the start of the energy waves to come. Each slice has four
+    // rows of vertices across the crescent, at fractions `rows` of the way
+    // from the inner edge to the outer one, glowing `glow` bright: dim
+    // inside, a bright band near the outer edge, a soft rim. Additive, so
+    // fading to black = invisible.
     const SLASH_REACH = 1.0, SLASH_LIFE = 0.3, SLASH_DRIFT = 1.6 * CHAR_SCALE; // drift in world units / s
-    const TRAIL_N = 28, TRAIL_ROWS = 3;
-    const TRAIL_RGB = [1.0, 0.42, 0.58];
-    const ROW_GLOW = [0.12, 1.0, 0.3];  // inner, core, outer rim
+    const TRAIL_N = 28;
+    const PLAIN_LOOK = { rgb: [1.0, 0.42, 0.58], rows: [0, 0.8, 0.88, 1], glow: [0.12, 0.85, 1.0, 0.3] };
+    // Energy slashes: the wave reaches ENERGY_WAVE_REACH times as far from
+    // her hand as a plain slash line, rushes outward faster, lingers
+    // longer, and burns whiter (the beam's colours). It's thicker too: the
+    // bright band spans much more of the crescent, and a second ribbon
+    // crosses it along that band (ENERGY_THICK wide, swelling as it
+    // travels), so it has body even seen edge-on.
+    const ENERGY_WAVE_REACH = 4, ENERGY_DRIFT = 3, ENERGY_LIFE = 0.45;
+    const ENERGY_THICK = 0.3 * CHAR_SCALE, ENERGY_SWELL = 2.5; // world units; grows to (1 + SWELL)× by the end
+    const ENERGY_LOOK = { rgb: [1.0, 0.78, 0.86], rows: [0, 0.55, 0.85, 1], glow: [0.22, 1.2, 1.45, 0.65], band: 0.72 };
     const trailMat = new THREE.MeshBasicMaterial({
       vertexColors: true, transparent: true, blending: THREE.AdditiveBlending,
       depthWrite: false, side: THREE.DoubleSide,
     });
-    function makeTrail() {
-      const pos = new Float32Array(TRAIL_N * TRAIL_ROWS * 3), col = new Float32Array(TRAIL_N * TRAIL_ROWS * 3);
+    // A ribbon: TRAIL_N slices × `rows` vertices, joined into quads.
+    function makeRibbon(rows) {
+      const pos = new Float32Array(TRAIL_N * rows * 3), col = new Float32Array(TRAIL_N * rows * 3);
       const geo = new THREE.BufferGeometry();
       geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
       geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
       const idx = [];
       for (let i = 0; i < TRAIL_N - 1; i++) {
-        for (let r = 0; r < TRAIL_ROWS - 1; r++) {
-          const a = i * TRAIL_ROWS + r, b = a + 1, c = a + TRAIL_ROWS, d = c + 1;
+        for (let r = 0; r < rows - 1; r++) {
+          const a = i * rows + r, b = a + 1, c = a + rows, d = c + 1;
           idx.push(a, b, c, b, d, c);
         }
       }
@@ -948,42 +1054,176 @@
       mesh.frustumCulled = false;
       mesh.visible = false;
       scene.add(mesh);
-      return { pos, col, geo, mesh, samples: [] }; // samples: [{ inner, core, outer, out, age }] world space, oldest first
+      return { pos, col, geo, mesh, rows };
     }
+    // A trail: the crescent ribbon, plus the crossing ribbon energy waves use.
+    // samples: [{ pts: [4 row positions], band, normal, out, age }] in world space, oldest first.
+    const makeTrail = () => ({ main: makeRibbon(4), cross: makeRibbon(3), samples: [], energy: false });
     const trails = [makeTrail(), makeTrail()];
     let slashReach = SLASH_REACH; // this slash's reach (SLASH_REACH × its `reach`)
     let activeTrail = 0;
     const bladeAt = (f) => sword.localToWorld(new THREE.Vector3(0, 0, -0.075 - BLADE_LEN * f)); // f = fraction along the blade
+    const qSwordWorld = new THREE.Quaternion();
+    function writeSlice(rb, i, positions, brightness, rgb, glow) {
+      const o = i * rb.rows * 3;
+      for (let r = 0; r < rb.rows; r++) {
+        positions[r].toArray(rb.pos, o + r * 3);
+        for (let c = 0; c < 3; c++) rb.col[o + r * 3 + c] = rgb[c] * brightness * glow[r];
+      }
+    }
+    const crossPts = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], CROSS_GLOW = [0, 1.1, 0];
     function updateTrails(dt, sampling) {
       trails.forEach((tr, ti) => {
-        const S = tr.samples;
+        const S = tr.samples, look = tr.energy ? ENERGY_LOOK : PLAIN_LOOK;
+        const life = tr.energy ? ENERGY_LIFE : SLASH_LIFE;
         for (const s of S) {   // cut slices drift outward and age
           s.age += dt;
-          const d = SLASH_DRIFT * dt;
-          s.inner.addScaledVector(s.out, d); s.core.addScaledVector(s.out, d); s.outer.addScaledVector(s.out, d);
+          const d = SLASH_DRIFT * (tr.energy ? ENERGY_DRIFT : 1) * dt;
+          for (const p of s.pts) p.addScaledVector(s.out, d);
+          s.band.addScaledVector(s.out, d);
         }
-        while (S.length && S[0].age > SLASH_LIFE) S.shift();
+        while (S.length && S[0].age > life) S.shift();
         if (sampling && ti === activeTrail) {
-          const inner = bladeAt(0.45), outer = bladeAt(1 + slashReach);
-          S.push({ inner, outer, core: bladeAt(1 + slashReach * 0.8), out: outer.clone().sub(inner).normalize(), age: 0 });
+          // Outer edge, in blade lengths from the hilt: 1 + reach, or for an
+          // energy slash ENERGY_WAVE_REACH × that whole distance.
+          const near = 0.45, far = tr.energy ? ENERGY_WAVE_REACH * (1 + slashReach) : 1 + slashReach;
+          const at = (f) => bladeAt(near + (far - near) * f);
+          const pts = look.rows.map(at);
+          sword.getWorldQuaternion(qSwordWorld);
+          S.push({
+            pts, band: at(look.band || 0.8), age: 0,
+            out: pts[3].clone().sub(pts[0]).normalize(),
+            normal: new THREE.Vector3(1, 0, 0).applyQuaternion(qSwordWorld), // the blade's flat face = across the swing
+          });
           if (S.length > TRAIL_N) S.shift();
         }
         const n = S.length;
-        tr.mesh.visible = n >= 2;
+        tr.main.mesh.visible = n >= 2;
+        tr.cross.mesh.visible = n >= 2 && tr.energy;
         if (n < 2) return;
         for (let i = 0; i < TRAIL_N; i++) {
           const s = S[Math.min(i, n - 1)];
           // Brightest at the newest slice, fading back along the arc and with age.
-          const b = i < n ? Math.sqrt((i + 1) / n) * (1 - s.age / SLASH_LIFE) : 0;
-          const o = i * TRAIL_ROWS * 3;
-          s.inner.toArray(tr.pos, o); s.core.toArray(tr.pos, o + 3); s.outer.toArray(tr.pos, o + 6);
-          for (let r = 0; r < TRAIL_ROWS; r++)
-            for (let c = 0; c < 3; c++) tr.col[o + r * 3 + c] = TRAIL_RGB[c] * b * ROW_GLOW[r];
+          const b = i < n ? Math.sqrt((i + 1) / n) * (1 - s.age / life) : 0;
+          writeSlice(tr.main, i, s.pts, b, look.rgb, look.glow);
+          if (tr.energy) {
+            const w = ENERGY_THICK * (1 + ENERGY_SWELL * s.age / life) / 2;
+            crossPts[0].copy(s.band).addScaledVector(s.normal, -w);
+            crossPts[1].copy(s.band);
+            crossPts[2].copy(s.band).addScaledVector(s.normal, w);
+            writeSlice(tr.cross, i, crossPts, b, look.rgb, CROSS_GLOW);
+          }
         }
-        tr.geo.attributes.position.needsUpdate = true;
-        tr.geo.attributes.color.needsUpdate = true;
+        for (const rb of [tr.main, tr.cross]) {
+          rb.geo.attributes.position.needsUpdate = true;
+          rb.geo.attributes.color.needsUpdate = true;
+        }
       });
     }
+
+    // ---- Energy beam: hold right-click. ----
+    // She thrusts both hands out in front, palms open, and fires a blinding
+    // white-cherry beam from a glowing ball of light just in front of her
+    // palms, straight at whatever the crosshair is on (terrain up to
+    // BEAM_RANGE away; otherwise out to full range). It charges for a
+    // moment (the ball swells), shoots out fast, holds while the button is
+    // held, and dies down on release. It waits for a slash to finish, and
+    // slashing is locked out while it's firing.
+    // Layers, inside out: white-hot core, pink glow, wide faint cherry halo.
+    const BEAM_RANGE = 400, BEAM_SPEED = 900;    // world units; how fast the front shoots out (units / s)
+    const BEAM_CHARGE = 0.14, BEAM_FADE = 0.16;  // seconds
+    const BEAM_LAYERS = [                         // [colour, opacity, beam radius, focal-ball radius] (world units)
+      [0xffffff, 1.0, 0.045, 0.1],
+      [0xffb8cc, 0.55, 0.1, 0.17],
+      [0xe8476a, 0.22, 0.22, 0.32],
+    ];
+    const beam = { held: false, active: false, t: 0, fade: 0, len: 0, reach: 0, hit: false, warned: false };
+    // Firing needs the button held, no slash under way, and crystal energy:
+    // BEAM_MIN_START to start, any at all to keep going.
+    const beamCanFire = () => beam.held && combo.step < 0 && stats.energy >= (beam.active ? 0.001 : BEAM_MIN_START);
+    const beamGroup = new THREE.Group();
+    beamGroup.visible = false;
+    scene.add(beamGroup);
+    const beamShaftGeo = new THREE.CylinderGeometry(1, 1, 1, 20, 1, true).translate(0, 0.5, 0); // runs 0 … 1 along +Y
+    const beamBallGeo = new THREE.SphereGeometry(1, 20, 14);
+    const beamParts = BEAM_LAYERS.map(([color, opacity, r, rBall]) => {
+      const mat = new THREE.MeshBasicMaterial({
+        color, transparent: true, opacity, blending: THREE.AdditiveBlending,
+        depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
+      });
+      const shaft = new THREE.Mesh(beamShaftGeo, mat), ball = new THREE.Mesh(beamBallGeo, mat), end = new THREE.Mesh(beamBallGeo, mat);
+      for (const m of [shaft, ball, end]) { m.frustumCulled = false; beamGroup.add(m); }
+      return { shaft, ball, end, r, rBall };
+    });
+    const beamLight = new THREE.PointLight(0xffd0dc, 0, 9, 2); // lights her up while firing
+    beamGroup.add(beamLight);
+    const beamFrom = new THREE.Vector3(), beamTo = new THREE.Vector3(), beamDir = new THREE.Vector3();
+    const palmL = new THREE.Vector3(), palmR = new THREE.Vector3(), aimProbe = new THREE.Vector3();
+    // Where the crosshair is pointing: march out from the camera until the
+    // ray dips under the terrain, or give up at full range.
+    function crosshairTarget(out) {
+      for (let d = 1; d <= BEAM_RANGE; d += 0.75) {
+        aimProbe.copy(camera.position).addScaledVector(lookDir, d);
+        if (aimProbe.y < heightAt(aimProbe.x, aimProbe.z)) { beam.hit = true; return out.copy(aimProbe); }
+      }
+      beam.hit = false;
+      return out.copy(camera.position).addScaledVector(lookDir, BEAM_RANGE);
+    }
+    function updateBeam(dt) {
+      const wasActive = beam.active;
+      beam.active = beamCanFire();
+      if (beam.held && combo.step < 0 && !beam.active && !wasActive && !beam.warned) { energyShort(); beam.warned = true; }
+      if (beam.active) {
+        if (!wasActive) { beam.t = 0; beam.len = 0; }
+        beam.t += dt;
+        beam.fade = 1;
+        spendEnergy(BEAM_DRAIN * dt);
+        // Ran dry: the beam cuts out, and she has to let go and press again.
+        if (stats.energy <= 0) { beam.held = false; energyShort(); }
+      } else {
+        beam.fade = Math.max(0, beam.fade - dt / BEAM_FADE);
+      }
+      beamGroup.visible = beam.fade > 0;
+      if (!beamGroup.visible) return;
+
+      // Focal point: just in front of the midpoint between her palms.
+      joints.wristL.localToWorld(palmL.set(0, -0.06, 0));
+      joints.wristR.localToWorld(palmR.set(0, -0.06, 0));
+      beamFrom.addVectors(palmL, palmR).multiplyScalar(0.5);
+      crosshairTarget(beamTo);
+      beamDir.subVectors(beamTo, beamFrom);
+      beam.reach = beamDir.length();
+      beamDir.normalize();
+      beamFrom.addScaledVector(beamDir, 0.12 * CHAR_SCALE);
+
+      // Charge (the ball swells), then the front shoots out to the target.
+      const charge = Math.min(1, beam.t / BEAM_CHARGE);
+      if (beam.active && charge >= 1) beam.len = Math.min(beam.reach, beam.len + BEAM_SPEED * dt);
+      beam.len = Math.min(beam.len, beam.reach);
+      const flicker = 1 + 0.08 * Math.sin(animTime * 71) + 0.05 * Math.sin(animTime * 43);
+      const size = beam.fade * flicker;
+      for (const p of beamParts) {
+        const r = p.r * size, rb = p.rBall * size * (0.6 + 0.4 * charge) * (charge < 1 ? 1.25 : 1);
+        p.ball.position.copy(beamFrom);
+        p.ball.scale.setScalar(rb);
+        p.shaft.visible = beam.len > 0.01;
+        p.shaft.position.copy(beamFrom);
+        p.shaft.quaternion.setFromUnitVectors(UP, beamDir);
+        p.shaft.scale.set(r, beam.len, r);
+        // A rounded, flared end where it strikes the ground.
+        p.end.visible = beam.hit && beam.len >= beam.reach - 0.01;
+        p.end.position.copy(beamFrom).addScaledVector(beamDir, beam.len);
+        p.end.scale.setScalar(r * 2.2);
+      }
+      beamLight.position.copy(beamFrom);
+      beamLight.intensity = 6 * size * (0.4 + 0.6 * charge);
+    }
+    const qPalm = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, Math.PI, 0, "YXZ")); // palm forward, fingers up (arm held out ahead)
+    const qRest = new THREE.Quaternion();
+    const BLADE_EMISSIVE = BLADE_MAT.emissive.clone(), BLADE_EMISSIVE_HOT = new THREE.Color(0xffb8cc);
+    let swordGlow = 0; // 0 … 1, how much the blade is blazing (energy slashes)
+    const BEAM_SWORD_DIR = new THREE.Vector3(0.12, -0.35, 1).normalize(); // while firing: blade tucked back under the forearm
+    const BEAM_SWORD_EDGE = new THREE.Vector3(0, -1, 0);
 
     // Rotation reminders (character faces -Z):
     //   joint.rotation.x > 0 swings a hanging limb FORWARD; knees bend with x < 0.
@@ -993,6 +1233,11 @@
       const { vel, mode } = player;
       animTime += dt;
       updateCombo(dt);
+      updateEnergy(dt);
+      // Energy slash: the blade blazes with the beam's light while it lasts.
+      swordGlow += ((combo.step >= 0 && combo.energy ? 1 : 0) - swordGlow) * (1 - Math.exp(-14 * dt));
+      BLADE_MAT.emissive.lerpColors(BLADE_EMISSIVE, BLADE_EMISSIVE_HOT, swordGlow);
+      BLADE_MAT.emissiveIntensity = 0.12 + 1.6 * swordGlow;
       const fwd = vel.x * -Math.sin(yaw) + vel.z * -Math.cos(yaw); // speed along facing
       const side = vel.x * Math.cos(yaw) - vel.z * Math.sin(yaw);  // speed to the right
       const flat = Math.hypot(vel.x, vel.z);
@@ -1034,7 +1279,7 @@
         });
       }
 
-      Object.assign(goal, { pullX: 0, pullY: 0, pullZ: 0, hipLz: 0, hipRz: 0 });
+      Object.assign(goal, { pullX: 0, pullY: 0, pullZ: 0, hipLz: 0, hipRz: 0, palm: 0 });
 
       // Attacking: the slash drives the right arm and the blade, and her
       // whole body follows the blade: she turns toward where it points,
@@ -1055,8 +1300,15 @@
         goal.elR = lerp(a0[2], a1[2], e);
         if (atk.lean) goal.lean += lerp(atk.lean[0], atk.lean[1], e);
         if (atk.spin) spinAngle = Math.PI * 2 * ease(Math.min(1, u / 0.85)); // a full turn to the left
-        slashDir.copy(atk.fromV).applyAxisAngle(atk.axisV, atk.sweep * e);
-        slashEdge.crossVectors(atk.axisV, slashDir).multiplyScalar(Math.sign(atk.sweep)); // edge leads the swing
+        if (atk.path) {
+          pathPoint(atk, e, slashDir);
+          pathPoint(atk, Math.min(1, e + 0.02), pathAhead);
+          slashEdge.subVectors(pathAhead, slashDir);              // edge leads the swing
+          if (slashEdge.lengthSq() < 1e-10) slashEdge.subVectors(slashDir, pathPoint(atk, e - 0.02, pathAhead));
+        } else {
+          slashDir.copy(atk.fromV).applyAxisAngle(atk.axisV, atk.sweep * e);
+          slashEdge.crossVectors(atk.axisV, slashDir).multiplyScalar(Math.sign(atk.sweep)); // edge leads the swing
+        }
         bladeDir = slashDir; bladeEdge = slashEdge;
         sweeping = su > 0.08 && su < 0.97;
 
@@ -1078,6 +1330,21 @@
         [goal.hipL, goal.hipLz, goal.kneeL, goal.hipR, goal.hipRz, goal.kneeR] = atk.legs;
       }
 
+      // Firing the beam: both arms straight out ahead (tilted with where
+      // she's looking, and corrected for her lean so they stay on target),
+      // hands together, palms open and facing forward. She squares up, and
+      // the sword is tucked back along her forearm out of the way.
+      const firing = beamCanFire();
+      if (firing) {
+        const armX = Math.PI / 2 + Math.max(-1, Math.min(1.2, pitch)) - goal.lean;
+        goal.shLx = goal.shRx = armX;
+        goal.shLz = 0.18; goal.shRz = -0.18;  // angled in, so the hands meet in front
+        goal.elL = goal.elR = 0.08;
+        goal.palm = 1;
+        goal.twist = 0;
+        bladeDir = BEAM_SWORD_DIR; bladeEdge = BEAM_SWORD_EDGE;
+      }
+
       // Ease every joint toward its goal. Slashes run faster: the sword arm
       // snaps, the body follows a beat behind, the legs snap into stance.
       // The free arm is on a spring, so it swings a little past and settles.
@@ -1091,7 +1358,8 @@
           continue;
         }
         let rate = k;
-        if (atk) {
+        if (firing && (key === "shRx" || key === "shRz" || key === "elR" || key === "palm")) rate = kBody;
+        else if (atk) {
           if (key === "shRx" || key === "shRz" || key === "elR") rate = kArm;
           else if (BODY_KEYS.has(key)) rate = kBody;
           else if (LEG_KEYS.has(key)) rate = kLegs;
@@ -1109,6 +1377,10 @@
       joints.shoulderR.rotation.set(pose.shRx, 0, pose.shRz);
       joints.elbowL.rotation.x = pose.elL;
       joints.elbowR.rotation.x = pose.elR;
+      for (const s of ["L", "R"]) {
+        joints["wrist" + s].quaternion.copy(qRest).slerp(qPalm, pose.palm);
+        joints["fingers" + s].rotation.x = lerp(0.35, -0.1, pose.palm); // relaxed curl … open flat
+      }
       joints.hipL.rotation.set(pose.hipL, 0, pose.hipLz);
       joints.hipR.rotation.set(pose.hipR, 0, pose.hipRz);
       joints.kneeL.rotation.x = pose.kneeL;
@@ -1130,6 +1402,7 @@
       sword.quaternion.copy(qHand.invert()).multiply(swordRel);
       sword.updateWorldMatrix(true, false);
       updateTrails(dt, sweeping && playerMesh.visible);
+      updateBeam(dt);
     }
 
     const player = {
@@ -1175,10 +1448,17 @@
       pitch -= ev.movementY * k * (settings.invertY ? -1 : 1);
       pitch = Math.max(-1.5, Math.min(1.5, pitch)); // don't let the view flip over
     });
-    // Left-click while playing: sword attack (see SLASHES).
+    // Left-click while playing: sword attack (see SLASHES). Hold
+    // right-click: energy beam (see updateBeam).
     document.addEventListener("mousedown", (ev) => {
-      if (ev.button !== 0 || document.pointerLockElement !== renderer.domElement || activePanel) return;
-      attackClick();
+      if (document.pointerLockElement !== renderer.domElement || activePanel) return;
+      if (ev.button === 0) attackClick();
+      else if (ev.button === 2) { beam.held = true; beam.warned = false; }
+    });
+    document.addEventListener("mouseup", (ev) => { if (ev.button === 2) beam.held = false; });
+    document.addEventListener("contextmenu", (ev) => ev.preventDefault()); // right-click is the beam, not a menu
+    document.addEventListener("pointerlockchange", () => {
+      if (document.pointerLockElement !== renderer.domElement) beam.held = false; // stop firing when paused
     });
 
     const keys = new Set();
