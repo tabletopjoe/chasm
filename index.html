@@ -102,7 +102,7 @@
       Space: tap to jump · hold to fly up &nbsp;·&nbsp; Shift: sink / land<br />
       F (hold, while flying): boost &nbsp;·&nbsp;
       V: toggle camera &nbsp;·&nbsp; Esc: release mouse<br />
-      Left-click: slash (hold Q: energy slash) &nbsp;·&nbsp; Right-click (hold): energy beam<br />
+      Left-click: slash (hold Q: energy slash) &nbsp;·&nbsp; Right-click (hold): energy beam (hold Q: charge an energy orb, release to throw)<br />
       1: menu &nbsp;·&nbsp; 2: character
     </div>
   </div>
@@ -167,7 +167,7 @@
     </section>
     <section>
       <h3>Abilities</h3>
-      <dl><dt>Hover</dt><dd>hold Space</dd><dt>Boost</dt><dd>hold F</dd><dt>Energy beam</dt><dd>hold right-click (drains crystal energy)</dd><dt>Energy slash</dt><dd>hold Q while slashing (costs crystal energy)</dd></dl>
+      <dl><dt>Hover</dt><dd>hold Space</dd><dt>Boost</dt><dd>hold F</dd><dt>Energy beam</dt><dd>hold right-click (drains crystal energy)</dd><dt>Energy slash</dt><dd>hold Q while slashing (costs crystal energy)</dd><dt>Energy orb</dt><dd>hold Q + right-click to charge (5–70% of the crystal bar), release to throw</dd></dl>
     </section>
     <section><h3>Weapons</h3><dl><dt>Crystal sword</dt><dd>left-click: 4-hit combo (click again mid-slash to chain)</dd></dl></section>
     <section><h3>Spells</h3><p class="soon">Coming soon</p></section>
@@ -967,7 +967,7 @@
     const CHAIN_WINDOW = 1.0;
     const combo = { step: -1, t: 0, queued: false, next: 0, window: 0, energy: false };
     function attackClick() {
-      if (beam.active) return;  // hands are busy firing
+      if (beam.active || orbBusy()) return;  // hands are busy firing
       if (combo.step < 0) startSlash(combo.window > 0 ? combo.next : 0);
       else if (combo.step < SLASHES.length - 1) combo.queued = true;
     }
@@ -1140,7 +1140,7 @@
     const beam = { held: false, active: false, t: 0, fade: 0, len: 0, reach: 0, hit: false, warned: false };
     // Firing needs the button held, no slash under way, and crystal energy:
     // BEAM_MIN_START to start, any at all to keep going.
-    const beamCanFire = () => beam.held && combo.step < 0 && stats.energy >= (beam.active ? 0.001 : BEAM_MIN_START);
+    const beamCanFire = () => beam.held && combo.step < 0 && !orbBusy() && stats.energy >= (beam.active ? 0.001 : BEAM_MIN_START);
     const beamGroup = new THREE.Group();
     beamGroup.visible = false;
     scene.add(beamGroup);
@@ -1219,6 +1219,125 @@
       beamLight.intensity = 6 * size * (0.4 + 0.6 * charge);
     }
     const qPalm = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, Math.PI, 0, "YXZ")); // palm forward, fingers up (arm held out ahead)
+    // ---- Energy orb: hold Q, then hold right-click to charge, release to throw. ----
+    // The same hands-out pose as the beam, but instead of a stream she
+    // gathers crystal energy into a ball of light between her palms. The
+    // moment right-click goes down the orb takes ORB_MIN (5% of the bar);
+    // while it's held, more flows in from the bar (ORB_CHARGE_RATE) until
+    // the orb holds ORB_MAX (70%), where it stops — she can hold a full orb
+    // as long as she likes (the bar doesn't refill while she holds it).
+    // Releasing right-click flings it along the crosshair. So a tap throws
+    // a small orb, a long hold a big one: its volume goes with its energy
+    // (radius ∝ cube root), sized so a half-bar orb is a large yoga ball
+    // next to her (she's ~1.45 world units tall).
+    // In flight it skims over any ground in its way out to the edge of the
+    // world (ORB_EDGE from the centre), where it fades. (Later: a violent
+    // explosion, sized by its energy.) Layers: white-hot core, pink glow, a
+    // faint cherry halo, and a faceted crystal heart turning inside.
+    const ORB_MIN = ENERGY_MAX * 0.05, ORB_MAX = ENERGY_MAX * 0.7;
+    const ORB_CHARGE_RATE = 22.5;           // energy per second flowing in while held (5% → 70% in ~2.9 s)
+    const ORB_RADIUS = 0.42 * CHAR_SCALE;   // the glowing body of a half-bar orb; the halo reaches further
+    const orbRadius = (energy) => ORB_RADIUS * Math.cbrt(energy / (ENERGY_MAX * 0.5));
+    const ORB_SPEED = 32, ORB_EDGE = 360;   // world units / s; distance from the centre where it ends
+    const ORB_POP = 0.1, ORB_HOLD = 0.2, ORB_FADE = 0.5; // seconds: appearing, holding the pose after the throw, fading out
+    const orbMat = (color, opacity) => new THREE.MeshBasicMaterial({
+      color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+    });
+    const ORB_LAYERS = [ // [material, radius as a fraction of ORB_RADIUS]
+      [orbMat(0xffffff, 1.0), 0.55],
+      [orbMat(0xffb8cc, 0.5), 1.0],
+      [orbMat(0xe8476a, 0.16), 1.6],
+    ];
+    const orbSphere = new THREE.SphereGeometry(1, 24, 16);
+    const orbHeartGeo = new THREE.IcosahedronGeometry(0.75, 0);
+    const orbHeartMat = orbMat(0xffd0dc, 0.35), orbHeartEdges = new THREE.EdgesGeometry(orbHeartGeo);
+    const orbEdgeMat = new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    function makeOrb() {
+      const group = new THREE.Group();
+      for (const [mat, f] of ORB_LAYERS) {
+        const m = new THREE.Mesh(orbSphere, mat);
+        m.scale.setScalar(f);
+        group.add(m);
+      }
+      const heart = new THREE.Mesh(orbHeartGeo, orbHeartMat);
+      heart.add(new THREE.LineSegments(orbHeartEdges, orbEdgeMat));
+      group.add(heart);
+      group.userData.heart = heart;
+      scene.add(group);
+      return group;
+    }
+    const orbs = [];                       // flying: [{ group, vel, age, fade }]
+    // charging: right-click held, orb between her palms; after: seconds of
+    // follow-through pose left after the throw; charge: the orb's energy.
+    const orbCast = { charging: false, after: 0, t: 0, charge: 0, group: null };
+    const orbBusy = () => orbCast.charging || orbCast.after > 0; // hands occupied by the orb
+    const orbLight = new THREE.PointLight(0xffd0dc, 0, 12, 2); // follows the newest orb (one fixed light: adding lights would stall)
+    scene.add(orbLight);
+    const orbFrom = new THREE.Vector3(), orbAim = new THREE.Vector3();
+    // The focal point just in front of her palms, and the direction to the
+    // crosshair's target (shared with the beam).
+    function palmsFocus(outFrom, outDir, ahead) {
+      joints.wristL.localToWorld(palmL.set(0, -0.06, 0));
+      joints.wristR.localToWorld(palmR.set(0, -0.06, 0));
+      outFrom.addVectors(palmL, palmR).multiplyScalar(0.5);
+      crosshairTarget(beamTo);
+      outDir.subVectors(beamTo, outFrom);
+      const reach = outDir.length();
+      outDir.normalize();
+      outFrom.addScaledVector(outDir, ahead);
+      return reach;
+    }
+    // Right-click down (with Q): start gathering. Up: throw.
+    function startOrbCharge() {
+      if (orbBusy() || combo.step >= 0 || beam.active) return; // hands busy
+      if (stats.energy < ORB_MIN) { energyShort(); return; }
+      spendEnergy(ORB_MIN);
+      Object.assign(orbCast, { charging: true, t: 0, charge: ORB_MIN, group: makeOrb() });
+    }
+    function releaseOrb() {
+      if (!orbCast.charging) return;
+      palmsFocus(orbFrom, orbAim, orbRadius(orbCast.charge) * 1.1);
+      orbs.push({ group: orbCast.group, vel: orbAim.clone().multiplyScalar(ORB_SPEED), age: 0, fade: 1, charge: orbCast.charge });
+      Object.assign(orbCast, { charging: false, after: ORB_HOLD, group: null });
+    }
+    function updateOrbs(dt) {
+      orbCast.after = Math.max(0, orbCast.after - dt);
+      // Gathering between her palms: energy flows in from the bar until the
+      // orb is full (or the bar is dry), then she just holds it.
+      if (orbCast.charging) {
+        orbCast.t += dt;
+        const take = Math.min(ORB_CHARGE_RATE * dt, ORB_MAX - orbCast.charge, stats.energy);
+        if (take > 0) orbCast.charge += take;
+        spendEnergy(Math.max(0, take)); // also keeps the bar from refilling while she holds it
+        const r = orbRadius(orbCast.charge);
+        const full = orbCast.charge >= ORB_MAX - 0.01;
+        const pop = Math.min(1, orbCast.t / ORB_POP);                     // springs into being
+        const pulse = 1 + (full ? 0.07 * Math.sin(orbCast.t * 16) : 0.04 * Math.sin(orbCast.t * 11)); // throbs harder when full
+        palmsFocus(orbFrom, orbAim, r * 1.1);                             // just clear of her palms
+        orbCast.group.position.copy(orbFrom);
+        orbCast.group.scale.setScalar(r * pop * pulse);
+      }
+      // In flight.
+      for (let i = orbs.length - 1; i >= 0; i--) {
+        const o = orbs[i], p = o.group.position, r = orbRadius(o.charge);
+        o.age += dt;
+        p.addScaledVector(o.vel, dt);
+        p.y = Math.max(p.y, heightAt(p.x, p.z) + r); // skim over the ground rather than sink into it
+        if (Math.hypot(p.x, p.z) > ORB_EDGE || o.age > 30) o.fade -= dt / ORB_FADE;
+        if (o.fade <= 0) { scene.remove(o.group); orbs.splice(i, 1); continue; }
+        const pulse = 1 + 0.06 * Math.sin(o.age * 9) + 0.03 * Math.sin(o.age * 23);
+        o.group.scale.setScalar(r * pulse * o.fade);
+      }
+      for (const g of [orbCast.group, ...orbs.map((o) => o.group)]) {
+        if (!g) continue;
+        g.userData.heart.rotation.x += dt * 1.7;
+        g.userData.heart.rotation.y += dt * 2.3;
+      }
+      const lit = orbCast.group || orbs.at(-1)?.group;
+      orbLight.intensity = lit ? 10 * lit.scale.x / ORB_RADIUS : 0; // bigger orb, brighter light
+      if (lit) orbLight.position.copy(lit.position);
+    }
+
     const qRest = new THREE.Quaternion();
     const BLADE_EMISSIVE = BLADE_MAT.emissive.clone(), BLADE_EMISSIVE_HOT = new THREE.Color(0xffb8cc);
     let swordGlow = 0; // 0 … 1, how much the blade is blazing (energy slashes)
@@ -1334,7 +1453,7 @@
       // she's looking, and corrected for her lean so they stay on target),
       // hands together, palms open and facing forward. She squares up, and
       // the sword is tucked back along her forearm out of the way.
-      const firing = beamCanFire();
+      const firing = beamCanFire() || orbBusy(); // the orb uses the same hands-out pose
       if (firing) {
         const armX = Math.PI / 2 + Math.max(-1, Math.min(1.2, pitch)) - goal.lean;
         goal.shLx = goal.shRx = armX;
@@ -1403,6 +1522,7 @@
       sword.updateWorldMatrix(true, false);
       updateTrails(dt, sweeping && playerMesh.visible);
       updateBeam(dt);
+      updateOrbs(dt);
     }
 
     const player = {
@@ -1449,16 +1569,22 @@
       pitch = Math.max(-1.5, Math.min(1.5, pitch)); // don't let the view flip over
     });
     // Left-click while playing: sword attack (see SLASHES). Hold
-    // right-click: energy beam (see updateBeam).
+    // right-click: energy beam (see updateBeam); with Q held, charge an
+    // energy orb instead, thrown on release (see updateOrbs).
     document.addEventListener("mousedown", (ev) => {
       if (document.pointerLockElement !== renderer.domElement || activePanel) return;
       if (ev.button === 0) attackClick();
+      else if (ev.button === 2 && keys.has("KeyQ")) startOrbCharge();
       else if (ev.button === 2) { beam.held = true; beam.warned = false; }
     });
-    document.addEventListener("mouseup", (ev) => { if (ev.button === 2) beam.held = false; });
+    document.addEventListener("mouseup", (ev) => {
+      if (ev.button !== 2) return;
+      beam.held = false;
+      releaseOrb();
+    });
     document.addEventListener("contextmenu", (ev) => ev.preventDefault()); // right-click is the beam, not a menu
     document.addEventListener("pointerlockchange", () => {
-      if (document.pointerLockElement !== renderer.domElement) beam.held = false; // stop firing when paused
+      if (document.pointerLockElement !== renderer.domElement) { beam.held = false; releaseOrb(); } // let go when paused
     });
 
     const keys = new Set();
