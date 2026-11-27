@@ -148,7 +148,7 @@
       <h3>Abilities</h3>
       <dl><dt>Hover</dt><dd>hold Space</dd><dt>Boost</dt><dd>hold F</dd></dl>
     </section>
-    <section><h3>Weapons</h3><p class="soon">Laser sword: coming soon</p></section>
+    <section><h3>Weapons</h3><dl><dt>Crystal sword</dt><dd>left-click: 4-hit combo (click again mid-slash to chain)</dd></dl></section>
     <section><h3>Spells</h3><p class="soon">Coming soon</p></section>
   </aside>
   <div id="crosshair"></div>
@@ -769,18 +769,221 @@
       const toe = part(shard(0.03, 0.025, 0.06), armor(), 0, -0.455, -0.12);                           // pointed toe cap
       knee.add(toe);
     }
+
+    // Crystal sword, in the right hand: a long, slightly irregular shard of
+    // clear glass with a faint cherry tint (the tint deepens through thicker
+    // glass), on a short dark grip with cherry crystal guard and pommel.
+    // About as long as a leg overall. It hangs off its own pivot
+    // (joints.sword) in the fist, so later animation can swing it.
+    // Hand space: -Z is forward out of the fist, +Y up.
+    const BLADE_LEN = 0.76, BLADE_W = 0.044;
+    const BLADE_MAT = new THREE.MeshPhysicalMaterial({
+      color: 0xffe4ea,             // nearly clear, warm pink-white
+      metalness: 0, roughness: 0.04,
+      transmission: 1,             // see-through glass
+      thickness: 0.03, ior: 1.52,
+      attenuationColor: 0xd6284b,  // cherry, showing more through thicker parts
+      attenuationDistance: 0.12,
+      iridescence: 0.3, iridescenceIOR: 1.4,
+      clearcoat: 1, clearcoatRoughness: 0.03,
+      envMap, envMapIntensity: 1.6,
+      emissive: 0x6e0820, emissiveIntensity: 0.12, // never quite vanishes against the sky
+      flatShading: true,
+    });
+    const BLADE_EDGE_MAT = new THREE.LineBasicMaterial({ color: 0xffd0dc, transparent: true, opacity: 0.6 });
+    const sword = joints.sword = pivot(joints.wristR, 0, -0.06, -0.005); // centre of the fist
+    // Where the blade points, in body (rig) space: down, out to her right
+    // (+X) and a touch forward (-Z). animateCharacter re-aims the sword to
+    // this every frame, whatever the arm is doing, so it never wanders.
+    const SWORD_DIR = new THREE.Vector3(0.5, -1, -0.15).normalize();
+    {
+      // Blade: an uneven, broken-glass outline (x = width, y = along the
+      // blade, as fractions), tapering to an off-centre point, then
+      // extruded thin with a bevel so it has a ridge and sharp edges.
+      const R = [[0.5, 0], [0.6, 0.16], [0.5, 0.42], [0.38, 0.63], [0.2, 0.84], [0.08, 1]];
+      const L = [[-0.44, 0.78], [-0.4, 0.5], [-0.5, 0.2], [-0.46, 0]];
+      const outline = new THREE.Shape();
+      [...R, ...L].forEach(([fx, fy], i) => (i ? outline.lineTo : outline.moveTo).call(outline, fx * BLADE_W, fy * BLADE_LEN));
+      const g = new THREE.ExtrudeGeometry(outline, {
+        depth: 0.002, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.005, bevelSegments: 1,
+      });
+      g.translate(0, 0, -0.001);
+      g.rotateX(-Math.PI / 2);     // length runs forward (-Z), thickness up (Y)
+      g.rotateZ(Math.PI / 2);      // stand it on edge: width up and down, flat faces to the sides
+      g.computeVertexNormals();
+      const blade = new THREE.Mesh(g, BLADE_MAT);
+      blade.position.z = -0.075;   // starts just past the guard
+      blade.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 20), BLADE_EDGE_MAT));
+      sword.add(blade);            // no shadow: clear glass shouldn't cast a solid one
+    }
+    // Grip, guard and pommel.
+    const grip = part(new THREE.CylinderGeometry(0.013, 0.015, 0.13, 6).rotateX(Math.PI / 2), MAT.trim, 0, 0, -0.005);
+    sword.add(grip);
+    for (const s of [-1, 1]) {
+      const prong = part(shard(0.011, 0.03, 0.009), armor(), 0, s * 0.026, -0.07); // guard: crystal prongs above and below the blade
+      prong.rotation.x = s * 0.35;                                                  // swept slightly forward
+      sword.add(prong);
+    }
+    const pommel = part(shard(0.014, 0.024, 0.014), armor(), 0, 0, 0.078);
+    pommel.rotation.x = Math.PI / 2; // points back out of the fist
+    sword.add(pommel);
+
     scene.add(playerMesh);
 
     // ---- Animation: each frame we pick a target angle for every joint based
     //      on what the player is doing, then ease the real angles toward the
     //      targets — so poses blend smoothly instead of snapping. ----
     const pose = {   // current (smoothed) values
-      lean: 0, bank: 0, bob: 0, headX: 0, tail: 0,
+      lean: 0, bank: 0, bob: 0, headX: 0, tail: 0, twist: 0,
+      pullX: 0, pullY: 0, pullZ: 0,                 // a slash dragging her whole body after the sword
       shLx: 0, shLz: 0, elL: 0, shRx: 0, shRz: 0, elR: 0,
-      hipL: 0, kneeL: 0, hipR: 0, kneeR: 0,
+      hipL: 0, hipLz: 0, kneeL: 0, hipR: 0, hipRz: 0, kneeR: 0,
     };
     const goal = { ...pose }; // targets, recomputed every frame
-    let walkPhase = 0, lastYaw = 0, animTime = 0;
+    let lastYaw = 0, animTime = 0;
+    const qRig = new THREE.Quaternion(), qHand = new THREE.Quaternion();
+    const swordRel = new THREE.Quaternion();  // sword orientation in rig space (smoothed)
+    const qSwordGoal = new THREE.Quaternion(), mBasis = new THREE.Matrix4();
+    const vX = new THREE.Vector3(), vY = new THREE.Vector3(), vZ = new THREE.Vector3();
+    const REST_EDGE = new THREE.Vector3(0, 0, -1); // at rest the cutting edge faces forward
+
+    // ---- Sword attacks: a four-hit left-click combo. ----
+    // Clicking starts slash 1. Clicking again WHILE a slash is playing
+    // queues the next one, which starts the moment the current one ends;
+    // otherwise the combo ends there. After slash 4 it starts over.
+    // Each slash sweeps the blade around `axis` (rig space: +X her right,
+    // +Y up, -Z forward) from direction `from` through `sweep` radians,
+    // while the right arm moves between two poses [shoulder x, shoulder z,
+    // elbow]. Her body follows the blade (see BODY_FOLLOW in
+    // animateCharacter): turning, tipping and being pulled toward wherever
+    // it points. `legs` is the stance she strikes for the slash:
+    // [hipL fwd, hipL out, kneeL, hipR fwd, hipR out, kneeR] (out: left leg
+    // < 0, right leg > 0; knees bend < 0). `lean` adds extra forward/back
+    // tip; `rise` [start, end] lifts her whole body (body units); `reach`
+    // scales how far the slash line extends; `slashFrom` delays the sweep
+    // (the spin's wind-up); `spin` turns her a full circle during the move.
+    const SLASHES = [
+      // The right leg kicks out straight to balance the cut; the left tucks.
+      { name: "right to left", dur: 0.34, axis: [0.2, 1, 0], from: [1, 0.15, -0.35], sweep: 2.7,
+        arm: [[1.3, 1.1, 0.35], [1.45, -0.55, 0.2]], legs: [0.5, -0.05, -1.1, 0.1, 0.6, -0.05] },
+      // The mirror: left leg out, right tucked.
+      { name: "left to right", dur: 0.34, axis: [-0.2, 1, 0], from: [-1, 0.1, -0.35], sweep: -2.7,
+        arm: [[1.45, -0.6, 0.3], [1.3, 1.1, 0.2]], legs: [0.1, -0.6, -0.05, 0.5, 0.05, -1.1] },
+      // The chop: wound up high overhead (blade reaching back behind her
+      // head, arm straight up), brought down along her centre line; she
+      // rises into the wind-up, then drops with the cut, both knees
+      // snapping up, crunching into it.
+      { name: "top to bottom", dur: 0.42, axis: [1, 0, 0], from: [0.03, 1, 0.55], sweep: -3.4,
+        arm: [[3.0, 0.06, 0.2], [0.45, 0.05, 0.1]], lean: [0.3, -0.4], rise: [0.12, -0.06], reach: 1.15,
+        legs: [0.95, -0.1, -1.5, 0.75, 0.1, -1.3] },
+      // The finisher, the power slash: spin, then a rising cut from low
+      // down to high overhead, ending with the blade past vertical and her
+      // whole body lifted after it; legs straight down and together, pointed.
+      { name: "spin, bottom to top (power slash)", dur: 0.62, axis: [1, 0, 0], from: [0.1, -1, 0.15], sweep: 3.4,
+        spin: true, slashFrom: 0.4,
+        arm: [[0.2, 0.3, 0.2], [3.05, 0.15, 0.1]], lean: [-0.25, 0.35], rise: [-0.05, 0.24], reach: 1.45,
+        legs: [-0.05, 0.06, -0.05, -0.05, -0.06, -0.05] },
+    ].map((s) => ({ ...s, axisV: new THREE.Vector3(...s.axis).normalize(), fromV: new THREE.Vector3(...s.from).normalize() }));
+    const combo = { step: -1, t: 0, queued: false }; // step = index into SLASHES, -1 = not attacking
+    function attackClick() {
+      if (combo.step < 0) startSlash(0);
+      else if (combo.step < SLASHES.length - 1) combo.queued = true;
+    }
+    function startSlash(i) {
+      combo.step = i; combo.t = 0; combo.queued = false;
+      // Each slash draws its own trail; the last one keeps drifting and
+      // fading in the other, so chained arcs never join up.
+      activeTrail = (activeTrail + 1) % trails.length;
+      trails[activeTrail].samples.length = 0;
+    }
+    function updateCombo(dt) {
+      if (combo.step < 0) return;
+      combo.t += dt;
+      if (combo.t >= SLASHES[combo.step].dur) {
+        if (combo.queued) startSlash(combo.step + 1);
+        else combo.step = -1;
+      }
+    }
+    // How much her body follows the blade mid-slash: `turn` = fraction of
+    // the blade's left/right angle she turns to face it; `bank` and `lean`
+    // = radians of tip per unit the blade points sideways / up-down;
+    // `pull` = how far (body units) the swing drags her toward it.
+    const BODY_FOLLOW = { turn: 0.45, bank: 0.4, lean: 0.35, pull: 0.14 };
+    const BODY_KEYS = new Set(["twist", "lean", "bank", "pullX", "pullY", "pullZ"]);
+    const LEG_KEYS = new Set(["hipL", "hipLz", "kneeL", "hipR", "hipRz", "kneeR"]);
+    const armSpring = { shLx: { v: 0 }, shLz: { v: 0 }, elL: { v: 0 } }; // free arm: sprung, not eased
+    const ease = (u) => (u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2); // slow-fast-slow
+    const lerp = THREE.MathUtils.lerp;
+    const slashDir = new THREE.Vector3(), slashEdge = new THREE.Vector3();
+
+    // Slash lines: an exaggerated crescent swept out by the swing, reaching
+    // well past the real blade — from halfway up the blade out to
+    // SLASH_REACH blade-lengths beyond the tip. Each slice of it, once cut,
+    // keeps drifting outward (SLASH_DRIFT) as it fades over SLASH_LIFE
+    // seconds: the start of the energy waves to come. Three rows of
+    // vertices per slice: inner (dim), core (brightest, near the outer
+    // edge), outer rim (soft). Additive, so fading to black = invisible.
+    const SLASH_REACH = 1.0, SLASH_LIFE = 0.3, SLASH_DRIFT = 1.6 * CHAR_SCALE; // drift in world units / s
+    const TRAIL_N = 28, TRAIL_ROWS = 3;
+    const TRAIL_RGB = [1.0, 0.42, 0.58];
+    const ROW_GLOW = [0.12, 1.0, 0.3];  // inner, core, outer rim
+    const trailMat = new THREE.MeshBasicMaterial({
+      vertexColors: true, transparent: true, blending: THREE.AdditiveBlending,
+      depthWrite: false, side: THREE.DoubleSide,
+    });
+    function makeTrail() {
+      const pos = new Float32Array(TRAIL_N * TRAIL_ROWS * 3), col = new Float32Array(TRAIL_N * TRAIL_ROWS * 3);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+      const idx = [];
+      for (let i = 0; i < TRAIL_N - 1; i++) {
+        for (let r = 0; r < TRAIL_ROWS - 1; r++) {
+          const a = i * TRAIL_ROWS + r, b = a + 1, c = a + TRAIL_ROWS, d = c + 1;
+          idx.push(a, b, c, b, d, c);
+        }
+      }
+      geo.setIndex(idx);
+      const mesh = new THREE.Mesh(geo, trailMat);
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      scene.add(mesh);
+      return { pos, col, geo, mesh, samples: [] }; // samples: [{ inner, core, outer, out, age }] world space, oldest first
+    }
+    const trails = [makeTrail(), makeTrail()];
+    let slashReach = SLASH_REACH; // this slash's reach (SLASH_REACH × its `reach`)
+    let activeTrail = 0;
+    const bladeAt = (f) => sword.localToWorld(new THREE.Vector3(0, 0, -0.075 - BLADE_LEN * f)); // f = fraction along the blade
+    function updateTrails(dt, sampling) {
+      trails.forEach((tr, ti) => {
+        const S = tr.samples;
+        for (const s of S) {   // cut slices drift outward and age
+          s.age += dt;
+          const d = SLASH_DRIFT * dt;
+          s.inner.addScaledVector(s.out, d); s.core.addScaledVector(s.out, d); s.outer.addScaledVector(s.out, d);
+        }
+        while (S.length && S[0].age > SLASH_LIFE) S.shift();
+        if (sampling && ti === activeTrail) {
+          const inner = bladeAt(0.45), outer = bladeAt(1 + slashReach);
+          S.push({ inner, outer, core: bladeAt(1 + slashReach * 0.8), out: outer.clone().sub(inner).normalize(), age: 0 });
+          if (S.length > TRAIL_N) S.shift();
+        }
+        const n = S.length;
+        tr.mesh.visible = n >= 2;
+        if (n < 2) return;
+        for (let i = 0; i < TRAIL_N; i++) {
+          const s = S[Math.min(i, n - 1)];
+          // Brightest at the newest slice, fading back along the arc and with age.
+          const b = i < n ? Math.sqrt((i + 1) / n) * (1 - s.age / SLASH_LIFE) : 0;
+          const o = i * TRAIL_ROWS * 3;
+          s.inner.toArray(tr.pos, o); s.core.toArray(tr.pos, o + 3); s.outer.toArray(tr.pos, o + 6);
+          for (let r = 0; r < TRAIL_ROWS; r++)
+            for (let c = 0; c < 3; c++) tr.col[o + r * 3 + c] = TRAIL_RGB[c] * b * ROW_GLOW[r];
+        }
+        tr.geo.attributes.position.needsUpdate = true;
+        tr.geo.attributes.color.needsUpdate = true;
+      });
+    }
 
     // Rotation reminders (character faces -Z):
     //   joint.rotation.x > 0 swings a hanging limb FORWARD; knees bend with x < 0.
@@ -789,45 +992,36 @@
     function animateCharacter(dt, boostFrac) {
       const { vel, mode } = player;
       animTime += dt;
+      updateCombo(dt);
       const fwd = vel.x * -Math.sin(yaw) + vel.z * -Math.cos(yaw); // speed along facing
       const side = vel.x * Math.cos(yaw) - vel.z * Math.sin(yaw);  // speed to the right
       const flat = Math.hypot(vel.x, vel.z);
       const yawRate = (yaw - lastYaw) / Math.max(dt, 1e-4);
       lastYaw = yaw;
 
-      if (mode === "ground") {
-        const walk = Math.min(1, flat / WALK_SPEED);
-        walkPhase += flat * dt * 1.8;
-        const s = Math.sin(walkPhase);
-        Object.assign(goal, {
-          lean: -0.1 * walk, bank: 0, headX: 0.05 * walk, bob: Math.abs(s) * 0.04 * walk,
-          tail: 0.35 + 0.15 * walk + Math.sin(walkPhase * 2) * 0.08 * walk,  // bounces with each step
-          hipL: s * 0.7 * walk, hipR: -s * 0.7 * walk,
-          kneeL: -(0.1 + 0.7 * Math.max(0, -s)) * walk, kneeR: -(0.1 + 0.7 * Math.max(0, s)) * walk,
-          shLx: -s * 0.5 * walk, shRx: s * 0.5 * walk, shLz: -0.08, shRz: 0.08,
-          // Elbows: relaxed bend at rest; the arm swinging forward bends more.
-          elL: 0.35 + 0.3 * walk + Math.max(0, -s) * 0.6 * walk,
-          elR: 0.35 + 0.3 * walk + Math.max(0, s) * 0.6 * walk,
-        });
-      } else if (mode === "air") {
-        // Jump: tuck the knees, throw the arms out for balance.
-        Object.assign(goal, {
-          lean: -0.1, bank: 0, headX: 0.1, bob: 0, tail: 0.6,
-          hipL: 0.6, hipR: 0.3, kneeL: -1.0, kneeR: -0.7,
-          shLx: -0.2, shRx: -0.2, shLz: -0.7, shRz: 0.7, elL: 1.0, elR: 0.8,
-        });
-      } else {
-        // Flying. `go` = how much we're "flying forward" (0 hover … 1 full boost).
-        const go = Math.min(1, Math.max(0, fwd / FLY_SPEED) * 0.55 + boostFrac * 0.45);
+      // One floating pose for every kind of movement — no walking strides.
+      // On the ground or in a jump she glides in the same hover pose she
+      // uses in flight, just with a gentler lean. `go` = how much she's
+      // moving forward (0 still … 1 full speed or boost).
+      {
+        const flying = mode !== "ground" && mode !== "air";
+        const topSpeed = mode === "ground" ? WALK_SPEED : FLY_SPEED;
+        const go = flying
+          ? Math.min(1, Math.max(0, fwd / FLY_SPEED) * 0.55 + boostFrac * 0.45)
+          : Math.min(1, Math.max(0, fwd / topSpeed)) * 0.6;
         // Lean into the flight path, following where you look (dive / climb).
-        const lean = Math.min(0.35, Math.max(-2.2, -go * (1.25 - pitch * 0.9) + 0.25 * Math.max(0, -fwd / FLY_SPEED)));
+        // Off the wing (ground, jump) she only tips forward a little.
+        const lean = flying
+          ? Math.min(0.35, Math.max(-2.2, -go * (1.25 - pitch * 0.9) + 0.25 * Math.max(0, -fwd / FLY_SPEED)))
+          : -0.35 * go;
         const sway = Math.sin(animTime * 1.6);
+        const bobble = Math.sin(animTime * 2) * 0.05 * (1 - go);
         Object.assign(goal, {
           lean,
-          bank: Math.max(-0.7, Math.min(0.7, -side / FLY_SPEED * 0.45 + yawRate * 0.12 * go)),
+          bank: Math.max(-0.7, Math.min(0.7, -side / topSpeed * 0.45 + yawRate * 0.12 * go)),
           headX: -lean * 0.6,                       // keep the head looking ahead
           tail: 0.35 + go * 0.85 + sway * 0.08 * (1 - go),     // sways in a hover, sweeps back at speed
-          bob: Math.sin(animTime * 2) * 0.05 * (1 - go),
+          bob: mode === "ground" ? Math.abs(bobble) : bobble,  // on the ground, only bob upward (feet stay out of it)
           // Hover: knees loosely bent, legs dangling. Fast: legs trail, one bent.
           hipL: 0.25 * (1 - go) + sway * 0.06 * (1 - go), hipR: 0.15 * (1 - go) - sway * 0.06 * (1 - go),
           kneeL: -0.5 * (1 - go) - 0.1 * go, kneeR: -0.35 * (1 - go) - 0.45 * go,
@@ -836,14 +1030,77 @@
           shLz: -0.4 * (1 - go) - 0.15 * go, shRz: 0.4 * (1 - go) + 0.15 * go,
           // Hover: forearms float up, bent ~45°, drifting slightly. Fast: nearly straight.
           elL: (0.8 + sway * 0.12) * (1 - go) + 0.15 * go, elR: (0.7 - sway * 0.12) * (1 - go) + 0.15 * go,
+          twist: 0,
         });
       }
 
-      const k = 1 - Math.exp(-10 * dt);
-      for (const key in pose) pose[key] += (goal[key] - pose[key]) * k;
+      Object.assign(goal, { pullX: 0, pullY: 0, pullZ: 0, hipLz: 0, hipRz: 0 });
 
-      rig.position.y = HIP_Y + pose.bob;
-      rig.rotation.set(pose.lean, 0, pose.bank);
+      // Attacking: the slash drives the right arm and the blade, and her
+      // whole body follows the blade: she turns toward where it points,
+      // tips with it (banking toward its side, leaning into a downward
+      // cut, back from an upward one) and is pulled bodily after it. Her
+      // free arm flings out the other way to balance, and her legs strike
+      // the slash's stance.
+      const atk = combo.step >= 0 ? SLASHES[combo.step] : null;
+      let spinAngle = 0, sweeping = false;
+      let bladeDir = SWORD_DIR, bladeEdge = REST_EDGE;
+      if (atk) {
+        const u = Math.min(1, combo.t / atk.dur);
+        const su = atk.slashFrom ? Math.max(0, (u - atk.slashFrom) / (1 - atk.slashFrom)) : u;
+        const e = ease(su);
+        const [a0, a1] = atk.arm;
+        goal.shRx = lerp(a0[0], a1[0], e);
+        goal.shRz = lerp(a0[1], a1[1], e);
+        goal.elR = lerp(a0[2], a1[2], e);
+        if (atk.lean) goal.lean += lerp(atk.lean[0], atk.lean[1], e);
+        if (atk.spin) spinAngle = Math.PI * 2 * ease(Math.min(1, u / 0.85)); // a full turn to the left
+        slashDir.copy(atk.fromV).applyAxisAngle(atk.axisV, atk.sweep * e);
+        slashEdge.crossVectors(atk.axisV, slashDir).multiplyScalar(Math.sign(atk.sweep)); // edge leads the swing
+        bladeDir = slashDir; bladeEdge = slashEdge;
+        sweeping = su > 0.08 && su < 0.97;
+
+        // Body follows the blade (BODY_FOLLOW: turn, bank, lean, pull).
+        const d = slashDir, flatLen = Math.hypot(d.x, d.z);
+        const azimuth = Math.atan2(d.x, -d.z);            // 0 = ahead, + = to her right
+        goal.twist = Math.max(-1.1, Math.min(1.1, -azimuth * BODY_FOLLOW.turn * flatLen)); // turn to face it (less when it points straight up/down)
+        goal.bank += -d.x * BODY_FOLLOW.bank;
+        goal.lean += d.y * BODY_FOLLOW.lean + d.z * BODY_FOLLOW.lean * 0.4;
+        vX.copy(d).applyAxisAngle(UP, goal.twist + spinAngle).multiplyScalar(BODY_FOLLOW.pull);
+        goal.pullX = vX.x; goal.pullY = vX.y; goal.pullZ = vX.z;
+        if (atk.rise) goal.pullY += lerp(atk.rise[0], atk.rise[1], e); // whole-body lift over the slash
+        slashReach = SLASH_REACH * (atk.reach || 1);
+        // Free arm: out and away from the blade, up when it cuts down.
+        goal.shLz = -1.0 - 0.45 * d.x;
+        goal.shLx = 0.3 - 0.45 * d.y;
+        goal.elL = 0.5;
+        // The slash's leg stance.
+        [goal.hipL, goal.hipLz, goal.kneeL, goal.hipR, goal.hipRz, goal.kneeR] = atk.legs;
+      }
+
+      // Ease every joint toward its goal. Slashes run faster: the sword arm
+      // snaps, the body follows a beat behind, the legs snap into stance.
+      // The free arm is on a spring, so it swings a little past and settles.
+      const k = 1 - Math.exp(-10 * dt);
+      const kArm = 1 - Math.exp(-35 * dt), kBody = 1 - Math.exp(-18 * dt), kLegs = 1 - Math.exp(-22 * dt);
+      for (const key in pose) {
+        if (key in armSpring) {
+          const sp = armSpring[key], w = 14, zeta = 0.55;
+          sp.v += (w * w * (goal[key] - pose[key]) - 2 * zeta * w * sp.v) * Math.min(dt, 0.05);
+          pose[key] += sp.v * Math.min(dt, 0.05);
+          continue;
+        }
+        let rate = k;
+        if (atk) {
+          if (key === "shRx" || key === "shRz" || key === "elR") rate = kArm;
+          else if (BODY_KEYS.has(key)) rate = kBody;
+          else if (LEG_KEYS.has(key)) rate = kLegs;
+        }
+        pose[key] += (goal[key] - pose[key]) * rate;
+      }
+
+      rig.position.set(pose.pullX, HIP_Y + pose.bob + pose.pullY, pose.pullZ);
+      rig.rotation.set(pose.lean, pose.twist + spinAngle, pose.bank);
       joints.head.rotation.x = pose.headX;
       // Hair rests at HAIR_DIR when pose.tail = 0.35 (standing); more tilts
       // every strand further back (+Z), less lets it rise.
@@ -852,10 +1109,27 @@
       joints.shoulderR.rotation.set(pose.shRx, 0, pose.shRz);
       joints.elbowL.rotation.x = pose.elL;
       joints.elbowR.rotation.x = pose.elR;
-      joints.hipL.rotation.x = pose.hipL;
-      joints.hipR.rotation.x = pose.hipR;
+      joints.hipL.rotation.set(pose.hipL, 0, pose.hipLz);
+      joints.hipR.rotation.set(pose.hipR, 0, pose.hipRz);
       joints.kneeL.rotation.x = pose.kneeL;
       joints.kneeR.rotation.x = pose.kneeR;
+
+      // Aim the sword in body space: blade along bladeDir (SWORD_DIR at
+      // rest, the slash arc when attacking), cutting edge toward bladeEdge.
+      // Sword space: blade runs along -Z, the edge faces +Y.
+      vZ.copy(bladeDir).negate().normalize();
+      vY.copy(bladeEdge).addScaledVector(vZ, -bladeEdge.dot(vZ)).normalize();
+      vX.crossVectors(vY, vZ);
+      qSwordGoal.setFromRotationMatrix(mBasis.makeBasis(vX, vY, vZ));
+      swordRel.slerp(qSwordGoal, 1 - Math.exp(-(atk ? 40 : 12) * dt));
+      // Undo the hand's own turn relative to the rig, so the blade goes
+      // exactly where we aimed it whatever the arm is doing.
+      rig.getWorldQuaternion(qRig);
+      joints.wristR.getWorldQuaternion(qHand);
+      qHand.premultiply(qRig.invert());
+      sword.quaternion.copy(qHand.invert()).multiply(swordRel);
+      sword.updateWorldMatrix(true, false);
+      updateTrails(dt, sweeping && playerMesh.visible);
     }
 
     const player = {
@@ -900,6 +1174,11 @@
       yaw -= ev.movementX * k;
       pitch -= ev.movementY * k * (settings.invertY ? -1 : 1);
       pitch = Math.max(-1.5, Math.min(1.5, pitch)); // don't let the view flip over
+    });
+    // Left-click while playing: sword attack (see SLASHES).
+    document.addEventListener("mousedown", (ev) => {
+      if (ev.button !== 0 || document.pointerLockElement !== renderer.domElement || activePanel) return;
+      attackClick();
     });
 
     const keys = new Set();
