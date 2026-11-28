@@ -88,7 +88,8 @@
     .panel dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0; }
     .panel dt { color: rgba(255, 255, 255, 0.6); }
     .panel dd { margin: 0; }
-    #preview { flex-shrink: 0; height: 280px; position: relative; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 10px; }
+    #preview { flex-shrink: 0; height: 280px; position: relative; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 10px; cursor: grab; touch-action: none; user-select: none; }
+    #preview.dragging { cursor: grabbing; }
     #preview span { position: absolute; left: 10px; bottom: 8px; font-size: 11px; color: rgba(255, 255, 255, 0.75); text-shadow: 0 1px 2px #000; }
     .swatches { display: flex; gap: 6px; margin-top: 8px; }
     .swatches i { flex: 1; height: 22px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.25); }
@@ -103,7 +104,7 @@
       F (hold, while flying): boost &nbsp;·&nbsp;
       V: toggle camera &nbsp;·&nbsp; Esc: release mouse<br />
       Left-click: slash (hold Q: energy slash) &nbsp;·&nbsp; Right-click (hold): energy beam (hold Q: charge an energy orb, release to throw)<br />
-      1–4: each slash on its own &nbsp;·&nbsp; M: menu &nbsp;·&nbsp; C: character
+      1–4: each slash on its own &nbsp;·&nbsp; R: switch grip &nbsp;·&nbsp; M: menu &nbsp;·&nbsp; C: character
     </div>
   </div>
 
@@ -155,7 +156,7 @@
   <!-- Panel 2: character. #preview is a transparent window the 3D view shows through. -->
   <aside class="panel" id="panel-2" aria-label="Character">
     <header><h2>Character</h2></header>
-    <div id="preview"><span>Live preview</span></div>
+    <div id="preview"><span>Live preview · drag to rotate</span></div>
     <section>
       <h3>Profile</h3>
       <dl><dt>Name</dt><dd class="soon">unnamed</dd><dt>Class</dt><dd>Crystal flyer</dd></dl>
@@ -169,7 +170,7 @@
       <h3>Abilities</h3>
       <dl><dt>Hover</dt><dd>hold Space</dd><dt>Boost</dt><dd>hold F</dd><dt>Energy beam</dt><dd>hold right-click (drains crystal energy)</dd><dt>Energy slash</dt><dd>hold Q while slashing (costs crystal energy)</dd><dt>Energy orb</dt><dd>hold Q + right-click to charge (5–70% of the crystal bar), release to throw</dd></dl>
     </section>
-    <section><h3>Weapons</h3><dl><dt>Crystal sword</dt><dd>left-click: 4-hit combo (click again mid-slash to chain)</dd></dl></section>
+    <section><h3>Weapons</h3><dl><dt>Crystal sword</dt><dd>left-click: 4-hit combo (click again mid-slash to chain)</dd><dt>Grip</dt><dd>R: standard / dagger (underhand) &mdash; each grip has its own 4-slash combo</dd></dl></section>
     <section><h3>Spells</h3><p class="soon">Coming soon</p></section>
   </aside>
   <div id="crosshair"></div>
@@ -612,51 +613,138 @@
       return part(g, mat);
     }
 
+    // The hip / waist / seat area wears the palette's lighter shades rather
+    // than random ones. (Each still draws a random shade first and ignores
+    // it, so every other armor piece keeps the colour it had.)
+    const HIP_LIGHT = [armorMats[3], armorMats[4], armorMats[5]]; // #c0173a, #d6284b, #e8476a
+
     // Torso: one continuous hourglass — hips, narrow waist, ribcage, bust,
     // sloping shoulders. Heights are relative to the hip joint.
     const TORSO_SCALE = 0.88; // shrink the torso shapes without shrinking head/arms
     const torso = joints.torso = pivot(rig, 0, 0, 0);
     const torsoShape = pivot(torso, 0, 0, 0);
     torsoShape.scale.setScalar(TORSO_SCALE);
-    torsoShape.add(shapedBody([
+    // A human torso rather than a round balloon: the lathe outline is
+    // reshaped per height — flatter front-to-back up through the chest
+    // (TORSO_DEPTH, depth / width) and squarer in cross-section across the
+    // ribcage and shoulders (TORSO_SQUARE: superellipse exponent, 2 = oval,
+    // higher = boxier). Both are [height, value] keys, eased between.
+    const TORSO_DEPTH = [[-0.08, 0.72], [0.1, 0.72], [0.25, 0.78], [0.35, 0.74], [0.45, 0.69], [0.55, 0.6], [0.64, 0.62]];
+    const TORSO_SQUARE = [[-0.08, 2.1], [0.1, 2.0], [0.3, 2.0], [0.44, 2.3], [0.54, 2.6], [0.64, 2.1]];
+    const keyAt = (keys, y) => {
+      if (y <= keys[0][0]) return keys[0][1];
+      for (let i = 1; i < keys.length; i++) {
+        const [y1, v1] = keys[i];
+        if (y <= y1) { const [y0, v0] = keys[i - 1]; return v0 + (v1 - v0) * smoothstep(y, y0, y1); }
+      }
+      return keys[keys.length - 1][1];
+    };
+    function torsoBody(outline, mat, segments) {
+      const g = new THREE.LatheGeometry(outline.map(([r, y]) => new THREE.Vector2(r, y)), segments);
+      const p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i), y = p.getY(i), z = p.getZ(i), a = Math.atan2(z, x), n = keyAt(TORSO_SQUARE, y);
+        const f = Math.pow(Math.pow(Math.abs(Math.cos(a)), n) + Math.pow(Math.abs(Math.sin(a)), n), -1 / n);
+        p.setXYZ(i, x * f, y, z * f * keyAt(TORSO_DEPTH, y));
+      }
+      g.computeVertexNormals();
+      return part(g, mat);
+    }
+    torsoShape.add(torsoBody([
       [0, -0.08], [0.12, -0.08], [0.155, -0.03], [0.172, 0.03], [0.168, 0.09],  // hips
-      [0.14, 0.15], [0.112, 0.2], [0.1, 0.25],                                // narrow waist
-      [0.112, 0.3], [0.13, 0.35], [0.146, 0.41], [0.152, 0.46], [0.146, 0.5], // ribcage, bust
-      [0.13, 0.54], [0.11, 0.58], [0.082, 0.61], [0.05, 0.628], [0, 0.632],   // narrow sloping shoulders, neck base
-    ], MAT.suit, 0.72, 14));
-    // Cuirass: a slightly larger faceted shell over the upper torso, in armor red.
-    const cuirass = shapedBody([
-      [0, 0.29], [0.118, 0.29], [0.137, 0.34], [0.154, 0.4], [0.163, 0.45], [0.158, 0.5],
-      [0.14, 0.545], [0.121, 0.583], [0.09, 0.604], [0, 0.61],
-    ], armor(), 0.76, 10);
-    crystalize(cuirass.geometry, 0.08);
+      [0.135, 0.15], [0.1, 0.2], [0.088, 0.25],                               // narrow waist
+      [0.104, 0.3], [0.12, 0.35], [0.132, 0.41], [0.142, 0.46], [0.148, 0.5],  // ribcage widening up to the chest
+      [0.15, 0.53], [0.13, 0.57], [0.09, 0.605], [0.05, 0.625], [0, 0.632], // shoulder line, short slope to the neck
+    ], MAT.suit, 16));
+    // Cuirass: a slightly larger faceted shell over the upper torso, in a light cherry shade.
+    const cuirass = torsoBody([
+      [0, 0.29], [0.106, 0.29], [0.122, 0.34], [0.138, 0.4], [0.152, 0.45], [0.158, 0.5],
+      [0.16, 0.535], [0.14, 0.572], [0.1, 0.6], [0, 0.613],
+    ], (armor(), HIP_LIGHT[1]), 12);    crystalize(cuirass.geometry, 0.05); // light shade (#d6284b), like the hips; breastplates share it
     torsoShape.add(cuirass);
-    torsoShape.add(part(new THREE.OctahedronGeometry(0.035), MAT.glow, 0, 0.45, -0.13));                    // core
+    // Breastplates, like a female knight's armour: two broad, shallow,
+    // faceted plate domes rather than round cups — wide and tall for how
+    // little they project, sloping gently into the shell at every edge (a
+    // parabolic profile, not a sphere's), flatter across the top, meeting
+    // at a centre ridge. Each plate is curved back at its sides and top
+    // (`wrap`) so it follows the cuirass round instead of standing off it.
+    // (Plate space: -Z forward, +X her right.)
+    const BUST = {
+      size: [0.086, 0.074, 0.056],   // half-width, half-height, how far each projects
+      x: 0.066, y: 0.462, z: -0.084, // centre of each (body space; -Z forward)
+      wrap: [3.6, 2.4],              // how sharply the sides / top curve back onto the shell
+      slope: 1.6,                    // the upper half drawn out this much taller: rising from the chest to a crisp underline
+      tilt: -0.1, turn: 0.14,        // tipped to face slightly down; turned outward
+    };
     for (const s of [-1, 1]) {
-      const sh = part(shard(0.03, 0.09, 0.022), armor(), s * 0.068, 0.44, -0.12);
-      sh.rotation.z = s * 0.45;
-      torsoShape.add(sh);
-      // Hip plates: angular crystal flares at the hips.
-      const hp = part(shard(0.035, 0.08, 0.06), armor(), s * 0.16, 0.02, 0);
+      const g = new THREE.SphereGeometry(1, 14, 10), p = g.attributes.position, v = new THREE.Vector3();
+      for (let i = 0; i < p.count; i++) {
+        v.fromBufferAttribute(p, i);
+        const r2 = Math.min(1, v.x * v.x + v.y * v.y);
+        if (v.z < 0) v.z = -(1 - r2) * (v.y > 0 ? 1 - 0.4 * v.y : 1); // shallow dome, flatter on top
+        else v.z *= 0.5;                                                 // backing, sunk into the shell
+        if (v.x * -s > 0.55) v.x = -s * (0.55 + (v.x * -s - 0.55) * 0.4); // inner sides pressed in: the centre ridge
+        const X = v.x * BUST.size[0], Y = v.y * BUST.size[1] * (v.y > 0 ? BUST.slope : 1); // top drawn up into a long slope
+        p.setXYZ(i, X, Y, v.z * BUST.size[2] + BUST.wrap[0] * X * X + BUST.wrap[1] * Math.max(0, Y) * Y);
+      }
+      g.computeVertexNormals();
+      const cup = part(crystalize(g, 0.03), cuirass.material, s * BUST.x, BUST.y, BUST.z);
+      cup.rotation.set(BUST.tilt, -s * BUST.turn, 0, "YXZ");
+      torsoShape.add(cup);
+    }
+    for (const s of [-1, 1]) {
+      // Hip plates: angular crystal flares at the hips (light shade, see HIP_LIGHT).
+      const hp = part(shard(0.035, 0.08, 0.06), (armor(), HIP_LIGHT[1]), s * 0.16, 0.02, 0);
       hp.rotation.z = -s * 0.25;
       torsoShape.add(hp);
     }
-    torsoShape.add(part(shard(0.05, 0.045, 0.028), armor(), 0, 0.08, -0.12));                               // belt crystal
+    torsoShape.add(part(shard(0.05, 0.045, 0.028), (armor(), HIP_LIGHT[2]), 0, 0.08, -0.12));               // belt crystal
     // Faulds: three overlapping crystal bands around the waist, each a short
-    // open lathe ring hugging the body outline at its height.
-    for (const [y0, r0, r1] of [[0.12, 0.158, 0.142], [0.17, 0.136, 0.118], [0.22, 0.116, 0.108]]) {
-      const band = shapedBody([[r0, y0], [r1 + 0.004, y0 + 0.045], [r1 - 0.01, y0 + 0.055]], armor(), 0.75, 10);
+    // open lathe ring hugging the body outline at its height; light shades.
+    [[0.12, 0.155, 0.138], [0.17, 0.126, 0.106], [0.22, 0.104, 0.096]].forEach(([y0, r0, r1], k) => {
+      const band = shapedBody([[r0, y0], [r1 + 0.004, y0 + 0.045], [r1 - 0.01, y0 + 0.055]], (armor(), HIP_LIGHT[k % 2]), 0.75, 10);
       crystalize(band.geometry, 0.06);
       torsoShape.add(band);
-    }
-    // Hip guard: a faceted shell over the hips and pelvis, just outside the body outline.
-    const hipGuard = shapedBody([[0.11, -0.09], [0.152, -0.045], [0.178, 0.02], [0.18, 0.08], [0.166, 0.125]], armor(), 0.75, 12);
-    crystalize(hipGuard.geometry, 0.07);
+    });
+    // Hip guard: a faceted cherry-crystal shell over the hips and pelvis,
+    // just outside the body outline (a smooth outline through the points,
+    // light facet jitter), in the lightest shade, like the seat.
+    const HIP_OUTLINE = [[0.11, -0.09], [0.152, -0.045], [0.178, 0.02], [0.18, 0.08], [0.166, 0.125]];
+    const hipGeo = new THREE.LatheGeometry(
+      new THREE.SplineCurve(HIP_OUTLINE.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(14), 24);
+    hipGeo.scale(1, 1, 0.75);
+    const hipGuard = part(crystalize(hipGeo, 0.03), (armor(), HIP_LIGHT[2]));
+    hipGuard.material = hipGuard.material.clone();
+    hipGuard.material.side = THREE.DoubleSide; // its open bottom rim can show from low angles
     torsoShape.add(hipGuard);
-    // Crystals growing from between the shoulder blades, angled up and back
-    // (a natural anchor for wings later).
-    for (const s of [-1, 1]) crystalCluster(torsoShape, s * 0.06, 0.5, 0.09, [s * 0.5, 0.8, 1], 3, 0.12, 0.45);
-    crystalCluster(torsoShape, 0, 0.42, 0.1, [0, 0.4, 1], 2, 0.08, 0.4);
+    // Seat: two clear, round buttocks in the same cherry crystal, each its
+    // own sculpted shape partly sunk into the hip guard so it grows out of
+    // it: fuller and heavier low down, tucked under at the bottom, flattening
+    // up into the small of the back, and pressed flat on the inner side so
+    // the two meet in a cleft. Tilted so the lower curve sits further back,
+    // and turned slightly outward. (Sphere space: +Z back, +X her right.)
+    const SEAT = {
+      size: [0.115, 0.125, 0.082],   // half-width, half-height, half-depth
+      x: 0.072, y: 0.01, z: 0.066,   // where each sits (body space; +Z back): tops level with the hip guard's top edge,
+                                     // inner edges nearly touching, deep enough to merge into the hip guard
+      tilt: -0.2, turn: 0.12,        // lower curve back; faces turned slightly outward
+    };
+    for (const s of [-1, 1]) {
+      const g = new THREE.SphereGeometry(1, 24, 18), p = g.attributes.position, v = new THREE.Vector3();
+      for (let i = 0; i < p.count; i++) {
+        v.fromBufferAttribute(p, i);
+        if (v.y < 0) v.z *= 1 + 0.18 * -v.y;                            // fuller low down
+        if (v.y > 0.45) v.z *= 1 - 0.6 * (v.y - 0.45);                 // flattening up into the small of the back
+        if (v.z < 0) v.z *= 0.55;                                       // flat where it meets the body
+        if (v.x * -s > 0.35) v.x = -s * (0.35 + (v.x * -s - 0.35) * 0.35); // pressed flat on the inner side: the cleft
+        p.setXYZ(i, v.x * SEAT.size[0], v.y * SEAT.size[1], v.z * SEAT.size[2]);
+      }
+      g.computeVertexNormals();
+      const cheek = part(crystalize(g, 0.025), hipGuard.material, s * SEAT.x, SEAT.y, SEAT.z);
+      cheek.rotation.set(SEAT.tilt, s * SEAT.turn, 0);
+      torsoShape.add(cheek);
+    }
+    // (No crystals on the back for now; the cuirass is smooth there.)
 
     // Head: one lathe outline from neck to crown — slim neck, narrow chin,
     // jaw widening to cheekbones, temples, rounded crown — deeper front-to-back
@@ -806,19 +894,21 @@
     }
 
     // Crystal sword, in the right hand: a long, slightly irregular shard of
-    // clear glass with a faint cherry tint (the tint deepens through thicker
-    // glass), on a short dark grip with cherry crystal guard and pommel.
+    // clear glass with a faint cherry tint, on a short dark grip with cherry
+    // crystal guard and pommel. The glass is see-through by transparency
+    // with glossy reflections, not true refraction: real "transmission"
+    // makes the renderer draw the whole scene a second time every frame
+    // just for this blade (it nearly doubled the GPU work).
     // About as long as a leg overall. It hangs off its own pivot
     // (joints.sword) in the fist, so later animation can swing it.
     // Hand space: -Z is forward out of the fist, +Y up.
     const BLADE_LEN = 0.76, BLADE_W = 0.044;
     const BLADE_MAT = new THREE.MeshPhysicalMaterial({
-      color: 0xffe4ea,             // nearly clear, warm pink-white
+      color: 0xffc8d4,             // pale cherry-pink glass
       metalness: 0, roughness: 0.04,
-      transmission: 1,             // see-through glass
-      thickness: 0.03, ior: 1.52,
-      attenuationColor: 0xd6284b,  // cherry, showing more through thicker parts
-      attenuationDistance: 0.12,
+      transparent: true, opacity: 0.42, depthWrite: false, // see-through
+      side: THREE.DoubleSide,      // both faces of the thin blade catch the light
+      ior: 1.52, specularIntensity: 1,
       iridescence: 0.3, iridescenceIOR: 1.4,
       clearcoat: 1, clearcoatRoughness: 0.03,
       envMap, envMapIntensity: 1.6,
@@ -827,10 +917,24 @@
     });
     const BLADE_EDGE_MAT = new THREE.LineBasicMaterial({ color: 0xffd0dc, transparent: true, opacity: 0.6 });
     const sword = joints.sword = pivot(joints.wristR, 0, -0.06, -0.005); // centre of the fist
-    // Where the blade points, in body (rig) space: down, out to her right
-    // (+X) and a touch forward (-Z). animateCharacter re-aims the sword to
-    // this every frame, whatever the arm is doing, so it never wanders.
-    const SWORD_DIR = new THREE.Vector3(0.5, -1, -0.15).normalize();
+    // Grips: how she holds the sword when not attacking, in HAND space, so
+    // the blade follows her arm. Hand space: -Y runs out along the forearm
+    // past the fingers, -Z is the thumb side (forward when her arm hangs),
+    // +Z the little-finger side. `dir` is where the blade points, `edge`
+    // where its cutting edge faces. R switches grips (the blade turns
+    // smoothly to the new one). Each grip has its own slash set
+    // (SLASH_SETS, below).
+    //   standard  out of the thumb side of the fist, nearly in line with
+    //             the forearm, tilted up just a little (~17°)
+    //   dagger    underhand / reverse: out of the little-finger side,
+    //             pointing back along the forearm
+    const handDir = (y, z) => new THREE.Vector3(0, y, z).normalize();
+    const GRIP_FWD = 0.3, GRIP_BACK = 1.0; // radians off the forearm line
+    const GRIPS = [
+      { name: "standard", dir: handDir(-Math.cos(GRIP_FWD), -Math.sin(GRIP_FWD)), edge: handDir(Math.sin(GRIP_FWD), -Math.cos(GRIP_FWD)) },
+      { name: "dagger", dir: handDir(Math.cos(GRIP_BACK), Math.sin(GRIP_BACK)), edge: handDir(-Math.sin(GRIP_BACK), Math.cos(GRIP_BACK)) },
+    ];
+    let gripMode = 0; // index into GRIPS
     {
       // Blade: an uneven, broken-glass outline (x = width, y = along the
       // blade, as fractions), tapering to an off-centre point, then
@@ -863,6 +967,74 @@
     pommel.rotation.x = Math.PI / 2; // points back out of the fist
     sword.add(pommel);
 
+    // Merge her fixed parts: every mesh is rigidly attached to the nearest
+    // thing above it that actually moves (a joint, a hair strand, or the
+    // whole figure) — the little holder groups in between never change. So
+    // all the meshes riding on the same mover with the same material become
+    // one mesh on that mover, and their crystal edge lines likewise. Same
+    // look, far fewer draw calls (and shadow draws).
+    // `movers`: everything that animates; `keep`: meshes that move by
+    // themselves (the fingers open for the beam).
+    function mergeStaticParts(root, movers, keep) {
+      const nm = new THREE.Matrix3(), v = new THREE.Vector3();
+      // Bake [geometry, matrix] pairs into one non-indexed geometry.
+      const bake = (items, withNormals) => {
+        const parts = items.map(([g, m]) => [g.index ? g.toNonIndexed() : g, m]);
+        const count = parts.reduce((s, [g]) => s + g.attributes.position.count, 0);
+        const pos = new Float32Array(count * 3), nor = withNormals ? new Float32Array(count * 3) : null;
+        let o = 0;
+        for (const [g, m] of parts) {
+          const p = g.attributes.position, n = g.attributes.normal;
+          nm.getNormalMatrix(m);
+          for (let i = 0; i < p.count; i++, o++) {
+            v.fromBufferAttribute(p, i).applyMatrix4(m).toArray(pos, o * 3);
+            if (nor && n) v.fromBufferAttribute(n, i).applyMatrix3(nm).normalize().toArray(nor, o * 3);
+          }
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+        if (nor) geo.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+        return geo;
+      };
+      root.updateMatrixWorld(true);
+      const anchorOf = (o) => { let a = o.parent; while (a !== root && !movers.has(a)) a = a.parent; return a; };
+      // mover → (material + shadow) → meshes
+      const byAnchor = new Map();
+      root.traverse((m) => {
+        if (!m.isMesh || keep.has(m) || movers.has(m) || Array.isArray(m.material)) return;
+        if (m.children.some((c) => !c.isLineSegments)) return;
+        const a = anchorOf(m), key = m.material.uuid + (m.castShadow ? "+shadow" : "");
+        if (!byAnchor.has(a)) byAnchor.set(a, new Map());
+        const groups = byAnchor.get(a);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(m);
+      });
+      const inv = new THREE.Matrix4();
+      for (const [anchor, groups] of byAnchor) {
+        inv.copy(anchor.matrixWorld).invert();
+        const rel = (o) => inv.clone().multiply(o.matrixWorld); // o's placement relative to the mover
+        const lines = new Map(); // edge-line material → [geometry, matrix]
+        for (const list of groups.values()) {
+          if (list.length < 2) continue;
+          const items = [];
+          for (const m of list) {
+            items.push([m.geometry, rel(m)]);
+            for (const l of m.children) {
+              if (!lines.has(l.material)) lines.set(l.material, []);
+              lines.get(l.material).push([l.geometry, rel(l)]);
+            }
+            m.removeFromParent();
+          }
+          const merged = new THREE.Mesh(bake(items, true), list[0].material);
+          merged.castShadow = list[0].castShadow;
+          anchor.add(merged);
+        }
+        for (const [mat, items] of lines) if (items.length) anchor.add(new THREE.LineSegments(bake(items, false), mat));
+      }
+    }
+    mergeStaticParts(playerMesh,
+      new Set([...Object.values(joints), ...hairStrands, rig]),
+      new Set([joints.fingersL, joints.fingersR]));
     scene.add(playerMesh);
 
     // ---- Animation: each frame we pick a target angle for every joint based
@@ -881,7 +1053,7 @@
     const swordRel = new THREE.Quaternion();  // sword orientation in rig space (smoothed)
     const qSwordGoal = new THREE.Quaternion(), mBasis = new THREE.Matrix4();
     const vX = new THREE.Vector3(), vY = new THREE.Vector3(), vZ = new THREE.Vector3();
-    const REST_EDGE = new THREE.Vector3(0, 0, -1); // at rest the cutting edge faces forward
+    const gripDir = new THREE.Vector3(), gripEdge = new THREE.Vector3(); // the grip's blade direction / edge, in body space this frame
 
     // ---- Health and crystal energy (placeholder name), shown by the
     //      gauges in the bottom-left. Health isn't used yet. Crystal energy
@@ -927,7 +1099,21 @@
     // window starts after it); `rise` [start, end] lifts her whole body (body units); `reach`
     // scales how far the slash line extends; `slashFrom` delays the sweep
     // (the spin's wind-up); `spin` turns her a full circle during the move.
-    const SLASHES = [
+    // `path` [start, middle, end] is an alternative to axis/from/sweep: the
+    // blade follows a smooth curve through those three directions.
+    // Each grip has its own four-slash set (SLASH_SETS, indexed like GRIPS);
+    // a slash uses the set of the grip she holds as it starts.
+    const prepSlash = (s) => s.path
+      ? (() => {
+          // Curved path: a quadratic curve through start, middle and end
+          // (control point solved so it passes through the middle), each
+          // point pushed back onto the unit sphere.
+          const [p0, pm, p2] = s.path.map((p) => new THREE.Vector3(...p).normalize());
+          const c = pm.clone().multiplyScalar(2).addScaledVector(p0, -0.5).addScaledVector(p2, -0.5);
+          return { ...s, p0, c, p2 };
+        })()
+      : { ...s, axisV: new THREE.Vector3(...s.axis).normalize(), fromV: new THREE.Vector3(...s.from).normalize() };
+    const SLASHES_STANDARD = [
       // A gently descending sweep: from up past her right shoulder (about
       // +33°), across in front of her, angling down to her left. The arc's
       // plane is tipped 20° about the forward axis (right side up), and
@@ -957,28 +1143,48 @@
         spin: true, slashFrom: 0.4,
         arm: [[0.2, 0.3, 0.2], [3.05, 0.15, 0.1]], lean: [-0.25, 0.35], rise: [-0.05, 0.24], reach: 1.45,
         legs: [-0.05, 0.06, -0.05, -0.05, -0.06, -0.05] },
-    ].map((s) => s.path
-      ? (() => {
-          // Curved path: a quadratic curve through start, middle and end
-          // (control point solved so it passes through the middle), each
-          // point pushed back onto the unit sphere.
-          const [p0, pm, p2] = s.path.map((p) => new THREE.Vector3(...p).normalize());
-          const c = pm.clone().multiplyScalar(2).addScaledVector(p0, -0.5).addScaledVector(p2, -0.5);
-          return { ...s, p0, c, p2 };
-        })()
-      : { ...s, axisV: new THREE.Vector3(...s.axis).normalize(), fromV: new THREE.Vector3(...s.from).normalize() });
+    ].map(prepSlash);
+    // Underhand (dagger) grip: rising diagonal cuts out of a reared-back
+    // wind-up, then the standard 3 and 4 swapped round and bigger — a spin
+    // into a rising cut, finished by a big overhead chop.
+    const SLASHES_DAGGER = [
+      // Reared back low behind her right hip (blade pointing back and down),
+      // then ripping up across in front of her to finish high on her left.
+      // She coils to the right for the wind-up and lifts with the cut.
+      { name: "rising right to left", dur: 0.36, hold: 0.1, path: [[0.65, -0.55, 0.5], [0.1, -0.12, -1], [-0.75, 0.6, -0.3]],
+        arm: [[-0.6, 0.55, 0.9], [2.0, -0.7, 0.35]], lean: [0.15, -0.2], rise: [-0.04, 0.07],
+        legs: [0.1, -0.1, -0.5, 0.45, 0.45, -1.0] },
+      // The mirror of slash 1: reared back low on her left (arm drawn across
+      // her body), rising up across to finish high on her right. The two
+      // together make an X in front of her.
+      { name: "rising left to right", dur: 0.36, hold: 0.1, path: [[-0.65, -0.55, 0.5], [-0.1, -0.12, -1], [0.75, 0.6, -0.3]],
+        arm: [[0.1, -0.7, 1.2], [2.0, 1.25, 0.3]], lean: [0.15, -0.2], rise: [-0.04, 0.07],
+        legs: [0.45, -0.45, -1.0, 0.1, 0.1, -0.5] },
+      // Standard slash 4's spin into a rising cut, a little lighter (it's
+      // not the finisher here).
+      { name: "spin, bottom to top", dur: 0.58, hold: 0.14, axis: [1, 0, 0], from: [0.1, -1, 0.15], sweep: 3.1,
+        spin: true, slashFrom: 0.4,
+        arm: [[0.2, 0.3, 0.3], [2.9, 0.15, 0.15]], lean: [-0.2, 0.3], rise: [-0.05, 0.16], reach: 1.25,
+        legs: [-0.05, 0.06, -0.05, -0.05, -0.06, -0.05] },
+      // The finisher: standard slash 3's chop, bigger — wound up higher and
+      // further back, the whole body hammering down after it.
+      { name: "top to bottom (power slash)", dur: 0.46, hold: 0.22, axis: [1, 0, 0], from: [0.03, 1, 0.7], sweep: -3.6,
+        arm: [[3.05, 0.06, 0.25], [0.35, 0.05, 0.1]], lean: [0.4, -0.5], rise: [0.22, -0.08], reach: 1.45,
+        legs: [1.0, -0.12, -1.6, 0.8, 0.12, -1.4] },
+    ].map(prepSlash);
+    const SLASH_SETS = [SLASHES_STANDARD, SLASHES_DAGGER]; // indexed like GRIPS
     const pathPoint = (s, e, out) => out.copy(s.p0).multiplyScalar((1 - e) * (1 - e))
       .addScaledVector(s.c, 2 * e * (1 - e)).addScaledVector(s.p2, e * e).normalize();
     const pathAhead = new THREE.Vector3();
-    // `step` = index into SLASHES (-1 = not attacking). After a slash ends
+    // `step` = index into combo.set (-1 = not attacking). After a slash ends
     // the combo stays open for CHAIN_WINDOW seconds: a click then carries
     // on to the next slash instead of starting over.
     const CHAIN_WINDOW = 1.0;
-    const combo = { step: -1, t: 0, queued: -1, next: 0, window: 0, energy: false }; // queued: the slash to start next (-1 = none)
+    const combo = { step: -1, t: 0, queued: -1, next: 0, window: 0, energy: false, set: SLASH_SETS[0] }; // queued: the slash to start next (-1 = none); set: the grip's slashes
     function attackClick() {
       if (beam.active || orbBusy()) return;  // hands are busy firing
       if (combo.step < 0) startSlash(combo.window > 0 ? combo.next : 0);
-      else if (combo.step < SLASHES.length - 1) combo.queued = combo.step + 1;
+      else if (combo.step < combo.set.length - 1) combo.queued = combo.step + 1;
     }
     // Keys 1–4: that particular slash, now, or straight after the current one.
     function triggerSlash(i) {
@@ -988,6 +1194,7 @@
     }
     function startSlash(i) {
       combo.step = i; combo.t = 0; combo.queued = -1;
+      combo.set = SLASH_SETS[gripMode];
       // Energy slash: Q held as the slash starts, and enough crystal energy.
       combo.energy = false;
       if (keys.has("KeyQ")) {
@@ -1004,13 +1211,13 @@
     function updateCombo(dt) {
       if (combo.step < 0) { combo.window = Math.max(0, combo.window - dt); return; }
       combo.t += dt;
-      const cur = SLASHES[combo.step];
+      const cur = combo.set[combo.step];
       if (combo.t >= cur.dur + (cur.hold || 0)) {   // swing, then the held finish
         if (combo.queued >= 0) startSlash(combo.queued);
         else {
           // Leave the chain open, unless that was the finisher.
           combo.next = combo.step + 1;
-          combo.window = combo.next < SLASHES.length ? CHAIN_WINDOW : 0;
+          combo.window = combo.next < combo.set.length ? CHAIN_WINDOW : 0;
           combo.step = -1;
         }
       }
@@ -1203,16 +1410,35 @@
       for (const m of [shaft, ball, end]) { m.frustumCulled = false; beamGroup.add(m); }
       return { shaft, ball, end, r, rBall };
     });
-    const beamLight = new THREE.PointLight(0xffd0dc, 0, 9, 2); // lights her up while firing
-    beamGroup.add(beamLight);
+    // One shared point light for all the energy effects (beam, orb,
+    // explosions): each asks for light each frame and the brightest wins.
+    // It lives in the scene permanently, even when dark — changing how many
+    // lights are visible makes every lit material recompile (a long freeze),
+    // and each extra light costs every pixel, lit or not.
+    const fxLight = new THREE.PointLight(0xffd0dc, 0, 12, 2);
+    scene.add(fxLight);
+    const fxWant = { i: 0, p: new THREE.Vector3(), d: 12 };
+    function requestFxLight(pos, intensity, distance) {
+      if (intensity > fxWant.i) { fxWant.i = intensity; fxWant.p.copy(pos); fxWant.d = distance; }
+    }
+    function applyFxLight() {
+      fxLight.intensity = fxWant.i;
+      if (fxWant.i > 0) { fxLight.position.copy(fxWant.p); fxLight.distance = fxWant.d; }
+      fxWant.i = 0;
+    }
     const beamFrom = new THREE.Vector3(), beamTo = new THREE.Vector3(), beamDir = new THREE.Vector3();
     const palmL = new THREE.Vector3(), palmR = new THREE.Vector3(), aimProbe = new THREE.Vector3();
     // Where the crosshair is pointing: march out from the camera until the
     // ray dips under the terrain, or give up at full range.
+    // (Coarse steps, then a few halvings to pin down where it crosses.)
     function crosshairTarget(out) {
-      for (let d = 1; d <= BEAM_RANGE; d += 0.75) {
-        aimProbe.copy(camera.position).addScaledVector(lookDir, d);
-        if (aimProbe.y < heightAt(aimProbe.x, aimProbe.z)) { beam.hit = true; return out.copy(aimProbe); }
+      const below = (d) => { aimProbe.copy(camera.position).addScaledVector(lookDir, d); return aimProbe.y < heightAt(aimProbe.x, aimProbe.z); };
+      for (let d = 1; d <= BEAM_RANGE; d += 2.5) {
+        if (!below(d)) continue;
+        let lo = Math.max(0, d - 2.5), hi = d;
+        for (let k = 0; k < 7; k++) { const mid = (lo + hi) / 2; if (below(mid)) hi = mid; else lo = mid; }
+        beam.hit = true;
+        return out.copy(camera.position).addScaledVector(lookDir, hi);
       }
       beam.hit = false;
       return out.copy(camera.position).addScaledVector(lookDir, BEAM_RANGE);
@@ -1273,8 +1499,7 @@
         p.end.position.copy(beamFrom).addScaledVector(beamDir, beam.len);
         p.end.scale.setScalar(r * 2.2);
       }
-      beamLight.position.copy(beamFrom);
-      beamLight.intensity = 6 * size * (0.4 + 0.6 * charge);
+      requestFxLight(beamFrom, 6 * size * (0.4 + 0.6 * charge), 9); // lights her up while firing
     }
     const qPalm = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, Math.PI, 0, "YXZ")); // palm forward, fingers up (arm held out ahead)
     // ---- Energy orb: hold Q, then hold right-click to charge, release to throw. ----
@@ -1329,8 +1554,6 @@
     // follow-through pose left after the throw; charge: the orb's energy.
     const orbCast = { charging: false, after: 0, t: 0, charge: 0, group: null };
     const orbBusy = () => orbCast.charging || orbCast.after > 0; // hands occupied by the orb
-    const orbLight = new THREE.PointLight(0xffd0dc, 0, 12, 2); // follows the newest orb (one fixed light: adding lights would stall)
-    scene.add(orbLight);
     const orbFrom = new THREE.Vector3(), orbAim = new THREE.Vector3();
     // The focal point just in front of her palms, and the direction to the
     // crosshair's target (shared with the beam).
@@ -1402,8 +1625,7 @@
         g.userData.heart.rotation.y += dt * 2.3;
       }
       const lit = orbCast.group || orbs.at(-1)?.group;
-      orbLight.intensity = lit ? 10 * lit.scale.x / ORB_RADIUS : 0; // bigger orb, brighter light
-      if (lit) orbLight.position.copy(lit.position);
+      if (lit) requestFxLight(lit.position, 10 * lit.scale.x / ORB_RADIUS, 12); // bigger orb, brighter light
     }
 
     // ---------------------------------------------------------------------
@@ -1469,6 +1691,7 @@
       ps.pos.set([x, y, z], i * 3); ps.vel.set([vx, vy, vz], i * 3);
       ps.rgba.set([r, g, b, a], i * 4);
       ps.age[i] = 0; ps.life[i] = life; ps.drag[i] = drag; ps.lift[i] = lift;
+      ps.idle = false;
     }
     const rnd = (a, b) => a + Math.random() * (b - a);
     function emitEmbers(p, n, speed, spread) {
@@ -1483,9 +1706,12 @@
     }
     const SMOKE_RGB = [0.16, 0.14, 0.13], DUST_RGB = [0.66, 0.46, 0.32];
     function updateParticles(ps, dt, fadeIn) {
+      if (ps.idle) return; // nothing alive: skip the loop and the upload
+      let alive = 0;
       for (let i = 0; i < ps.max; i++) {
         const o3 = i * 3, o4 = i * 4;
         if (ps.age[i] >= ps.life[i]) { ps.col[o4 + 3] = 0; continue; }
+        alive++;
         ps.age[i] += dt;
         const k = 1 - Math.min(1, ps.drag[i] * dt);
         ps.vel[o3] *= k; ps.vel[o3 + 1] = ps.vel[o3 + 1] * k + ps.lift[i] * dt; ps.vel[o3 + 2] *= k;
@@ -1495,6 +1721,7 @@
         ps.col[o4] = ps.rgba[o4]; ps.col[o4 + 1] = ps.rgba[o4 + 1]; ps.col[o4 + 2] = ps.rgba[o4 + 2];
         ps.col[o4 + 3] = ps.rgba[o4 + 3] * fade;
       }
+      if (!alive) ps.idle = true; // this last upload clears them; then rest until the next emit
       ps.geo.attributes.position.needsUpdate = true;
       ps.geo.attributes.color.needsUpdate = true;
     }
@@ -1690,8 +1917,6 @@
     }
 
     // -- Explosions. --
-    const blastLight = new THREE.PointLight(0xffc4d4, 0, 30, 2); // one shared light (adding lights would stall)
-    scene.add(blastLight);
     const blastRing = new THREE.RingGeometry(0.82, 1, 48).rotateX(-Math.PI / 2);
     const explosions = []; // { group, mats, t, R }
     function explode(at, charge) {
@@ -1822,7 +2047,6 @@
       }
       // Explosions: the fireball swells out to the blast radius, then fades;
       // the ring races out past it.
-      let flash = 0;
       for (let i = explosions.length - 1; i >= 0; i--) {
         const e = explosions[i];
         e.t += dt;
@@ -1833,11 +2057,9 @@
         e.mats[0].opacity = fade; e.mats[1].opacity = 0.6 * fade; e.mats[2].opacity = 0.25 * fade;
         ring.scale.setScalar(e.R * (0.3 + 1.5 * Math.min(1, e.t / 0.6)));
         e.mats[3].opacity = 0.7 * Math.max(0, 1 - e.t / 0.6);
-        if (e.t < 0.6) { flash = Math.max(flash, (1 - e.t / 0.6) * (6 + 10 * e.R)); blastLight.position.copy(e.group.position); }
+        if (e.t < 0.6) requestFxLight(e.group.position, (1 - e.t / 0.6) * (6 + 10 * e.R), 30);
         if (e.t > 0.8) { scene.remove(e.group); e.mats.forEach((m) => m.dispose()); explosions.splice(i, 1); }
       }
-      blastLight.intensity = flash;
-      blastLight.distance = 30;
       updateParticles(embers, dt, false);
       updateParticles(smoke, dt, true);
     }
@@ -1910,9 +2132,9 @@
       // cut, back from an upward one) and is pulled bodily after it. Her
       // free arm flings out the other way to balance, and her legs strike
       // the slash's stance.
-      const atk = combo.step >= 0 ? SLASHES[combo.step] : null;
+      const atk = combo.step >= 0 ? combo.set[combo.step] : null;
       let spinAngle = 0, sweeping = false;
-      let bladeDir = SWORD_DIR, bladeEdge = REST_EDGE;
+      let bladeDir = null, bladeEdge = null; // null = at rest: the current grip decides (see below)
       if (atk) {
         const u = Math.min(1, combo.t / atk.dur);
         const su = atk.slashFrom ? Math.max(0, (u - atk.slashFrom) / (1 - atk.slashFrom)) : u;
@@ -2009,19 +2231,23 @@
       joints.kneeL.rotation.x = pose.kneeL;
       joints.kneeR.rotation.x = pose.kneeR;
 
-      // Aim the sword in body space: blade along bladeDir (SWORD_DIR at
-      // rest, the slash arc when attacking), cutting edge toward bladeEdge.
-      // Sword space: blade runs along -Z, the edge faces +Y.
+      // Aim the sword in body space: blade along bladeDir, cutting edge
+      // toward bladeEdge. At rest that's the current grip, carried from hand
+      // space into body space (so it follows her arm); attacking, the slash
+      // arc; firing, tucked away. Sword space: blade along -Z, edge +Y.
+      rig.getWorldQuaternion(qRig);
+      joints.wristR.getWorldQuaternion(qHand);
+      qHand.premultiply(qRig.invert());                 // the hand's turn relative to the rig
+      if (!bladeDir) {
+        bladeDir = gripDir.copy(GRIPS[gripMode].dir).applyQuaternion(qHand);
+        bladeEdge = gripEdge.copy(GRIPS[gripMode].edge).applyQuaternion(qHand);
+      }
       vZ.copy(bladeDir).negate().normalize();
       vY.copy(bladeEdge).addScaledVector(vZ, -bladeEdge.dot(vZ)).normalize();
       vX.crossVectors(vY, vZ);
       qSwordGoal.setFromRotationMatrix(mBasis.makeBasis(vX, vY, vZ));
       swordRel.slerp(qSwordGoal, 1 - Math.exp(-(atk ? 40 : 12) * dt));
-      // Undo the hand's own turn relative to the rig, so the blade goes
-      // exactly where we aimed it whatever the arm is doing.
-      rig.getWorldQuaternion(qRig);
-      joints.wristR.getWorldQuaternion(qHand);
-      qHand.premultiply(qRig.invert());
+      // Undo the hand's own turn, so the blade goes exactly where aimed.
       sword.quaternion.copy(qHand.invert()).multiply(swordRel);
       sword.updateWorldMatrix(true, false);
       updateTrails(dt, sweeping && playerMesh.visible);
@@ -2029,6 +2255,7 @@
       updateOrbs(dt);
       slashHits(sweeping);
       updateDestruction(dt);
+      applyFxLight();
     }
 
     const player = {
@@ -2074,7 +2301,7 @@
       pitch -= ev.movementY * k * (settings.invertY ? -1 : 1);
       pitch = Math.max(-1.5, Math.min(1.5, pitch)); // don't let the view flip over
     });
-    // Left-click while playing: sword attack (see SLASHES). Hold
+    // Left-click while playing: sword attack (see SLASH_SETS). Hold
     // right-click: energy beam (see updateBeam); with Q held, charge an
     // energy orb instead, thrown on release (see updateOrbs).
     document.addEventListener("mousedown", (ev) => {
@@ -2110,6 +2337,10 @@
       if (ev.code === "Space") ev.preventDefault();
       if (ev.code === "Space" && !ev.repeat) { jumpPressed = true; spaceDownAt = performance.now(); }
       if (ev.code === "KeyV" && !ev.repeat) firstPerson = !firstPerson;
+      if (ev.code === "KeyR" && !ev.repeat) {   // switch sword grip (and with it the slash set)
+        gripMode = (gripMode + 1) % GRIPS.length;
+        combo.window = 0;                        // a new grip starts a fresh combo
+      }
       keys.add(ev.code);
     });
     document.addEventListener("keyup", (ev) => keys.delete(ev.code));
@@ -2350,17 +2581,47 @@
     const previewEl = document.getElementById("preview");
     const previewCam = new THREE.PerspectiveCamera(30, 1, 0.05, 1500);
     let previewAngle = 0;
+    // Click-and-drag in the preview to turn her (left/right) and tilt the
+    // view (up/down). The slow automatic spin pauses while dragging and
+    // eases back in a couple of seconds after letting go.
+    let previewTilt = 0, previewDrag = null, previewIdle = 99, previewSpin = 1;
+    const PREVIEW_TILT_MIN = -0.35, PREVIEW_TILT_MAX = 0.9; // radians below / above her
+    previewEl.addEventListener("pointerdown", (ev) => {
+      if (ev.button !== 0) return;
+      previewDrag = { x: ev.clientX, y: ev.clientY };
+      previewSpin = 0; // grabbing stops the spin at once (it eases back in after letting go)
+      try { previewEl.setPointerCapture(ev.pointerId); } catch {} // keep the drag even if the pointer leaves the box
+      previewEl.classList.add("dragging");
+      ev.preventDefault();
+    });
+    previewEl.addEventListener("pointermove", (ev) => {
+      if (!previewDrag) return;
+      previewAngle -= (ev.clientX - previewDrag.x) * 0.012;
+      previewTilt = Math.max(PREVIEW_TILT_MIN, Math.min(PREVIEW_TILT_MAX, previewTilt + (ev.clientY - previewDrag.y) * 0.008));
+      previewDrag = { x: ev.clientX, y: ev.clientY };
+      previewIdle = 0;
+    });
+    const endPreviewDrag = () => { previewDrag = null; previewEl.classList.remove("dragging"); };
+    previewEl.addEventListener("pointerup", endPreviewDrag);
+    previewEl.addEventListener("pointercancel", endPreviewDrag);
     function renderPreview(dt) {
       if (activePanel !== 2) return;
       const r = previewEl.getBoundingClientRect();
       if (r.width < 2 || r.height < 2) return;
-      previewAngle += dt * 0.5;
+      previewIdle += dt;
+      const spinGoal = previewDrag || previewIdle < 2 ? 0 : 1;   // paused while (and just after) dragging
+      previewSpin += (spinGoal - previewSpin) * Math.min(1, dt * 1.5);
+      previewAngle += dt * 0.5 * previewSpin;
       const p = player.pos;
       const a = yaw + Math.PI + previewAngle; // yaw + pi = in front of her
+      const dist = 3.6 * CHAR_SCALE, lookY = 0.95 * CHAR_SCALE, el = 0.08 + previewTilt; // el: view angle above her waist
       previewCam.aspect = r.width / r.height;
       previewCam.updateProjectionMatrix();
-      previewCam.position.set(p.x + Math.sin(a) * 3.6 * CHAR_SCALE, p.y + 1.25 * CHAR_SCALE, p.z + Math.cos(a) * 3.6 * CHAR_SCALE);
-      previewCam.lookAt(p.x, p.y + 0.95 * CHAR_SCALE, p.z);
+      previewCam.position.set(
+        p.x + Math.sin(a) * Math.cos(el) * dist,
+        p.y + lookY + Math.sin(el) * dist,
+        p.z + Math.cos(a) * Math.cos(el) * dist);
+      previewCam.lookAt(p.x, p.y + lookY, p.z);
 
       const wasVisible = playerMesh.visible;
       playerMesh.visible = true;                          // show her even in first-person mode
@@ -2390,11 +2651,21 @@
       sun.position.copy(p).addScaledVector(SUN_DIR, 150);
       sun.target.position.copy(p);
       hud.textContent =
-        `${player.mode}${boosting ? " · BOOST" : ""} · ${firstPerson ? "first-person" : "chase"} cam · ` +
+        `${player.mode}${boosting ? " · BOOST" : ""} · ${firstPerson ? "first-person" : "chase"} cam · ${GRIPS[gripMode].name} grip · ` +
         `altitude ${(p.y - heightAt(p.x, p.z)).toFixed(1)} · speed ${player.vel.length().toFixed(1)}`;
       renderer.render(scene, camera);
       renderPreview(dt);
     }
+    // Compile every shader up front — the effects too, briefly made visible
+    // (plus a sample orb) — so nothing stalls the first time it appears.
+    (function prewarmShaders() {
+      const hidden = [];
+      scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
+      const sampleOrb = makeOrb();
+      renderer.compile(scene, camera);
+      scene.remove(sampleOrb);
+      for (const o of hidden) o.visible = false;
+    })();
     animate();
 
     // Debug handle: poke at the game from the browser console, e.g. chasm.pose or chasm.player.pos
