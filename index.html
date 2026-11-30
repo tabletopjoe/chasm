@@ -170,7 +170,7 @@
       <h3>Abilities</h3>
       <dl><dt>Hover</dt><dd>hold Space</dd><dt>Boost</dt><dd>hold F</dd><dt>Energy beam</dt><dd>hold right-click (drains crystal energy)</dd><dt>Energy slash</dt><dd>hold Q while slashing (costs crystal energy)</dd><dt>Energy orb</dt><dd>hold Q + right-click to charge (5–70% of the crystal bar), release to throw</dd></dl>
     </section>
-    <section><h3>Weapons</h3><dl><dt>Crystal sword</dt><dd>left-click: 4-hit combo (click again mid-slash to chain)</dd><dt>Grip</dt><dd>R: standard / dagger (underhand) &mdash; each grip has its own 4-slash combo</dd></dl></section>
+    <section><h3>Weapons</h3><dl><dt>Crystal sword</dt><dd>left-click: 4-hit combo (click again mid-slash to chain); hold the spin slash for a tornado</dd><dt>Grip</dt><dd>R: standard / dagger (underhand) &mdash; each grip has its own 4-slash combo</dd></dl></section>
     <section><h3>Spells</h3><p class="soon">Coming soon</p></section>
   </aside>
   <div id="crosshair"></div>
@@ -540,12 +540,12 @@
     }
     // Nudge every corner of a shape a little, so its faces become irregular
     // facets — like a cut crystal instead of a perfect primitive.
-    function crystalize(geo, amount = 0.12) {
+    function crystalize(geo, amount = 0.12, rnd = armorRand) {
       const p = geo.attributes.position, v = new THREE.Vector3(), moved = new Map();
       for (let i = 0; i < p.count; i++) {
         v.fromBufferAttribute(p, i);
         const key = `${v.x.toFixed(4)},${v.y.toFixed(4)},${v.z.toFixed(4)}`;
-        if (!moved.has(key)) moved.set(key, 1 + (armorRand() - 0.5) * amount);
+        if (!moved.has(key)) moved.set(key, 1 + (rnd() - 0.5) * amount);
         v.x *= moved.get(key); v.z *= moved.get(key); // push in/out sideways only, keeps lengths right
         p.setXYZ(i, v.x, v.y, v.z);
       }
@@ -613,10 +613,19 @@
       return part(g, mat);
     }
 
-    // The hip / waist / seat area wears the palette's lighter shades rather
-    // than random ones. (Each still draws a random shade first and ignores
+    // The torso / waist / hip pieces get chosen shades rather than random
+    // ones: a mix of mid and dark cherry with light accents, like the rest of
+    // her armor. Indices into CHERRY: 0 #6e0820 (darkest) … 5 #e8476a
+    // (lightest). (Each piece still draws a random shade first and ignores
     // it, so every other armor piece keeps the colour it had.)
-    const HIP_LIGHT = [armorMats[3], armorMats[4], armorMats[5]]; // #c0173a, #d6284b, #e8476a
+    const SHADE = {
+      cuirass: 3,        // #c0173a  chest shell and breastplates
+      hipGuard: 2,       // #a8102f  hip guard and seat
+      faulds: [1, 4, 1], // #8e0c28 / #d6284b  waist bands, dark-light-dark
+      hipPlates: 1,      // #8e0c28  crystal flares at the hips
+      belt: 5,           // #e8476a  belt crystal: a bright accent
+    };
+    const shade = (k) => armorMats[k];
 
     // Torso: one continuous hourglass — hips, narrow waist, ribcage, bust,
     // sloping shoulders. Heights are relative to the hip joint.
@@ -630,7 +639,7 @@
     // ribcage and shoulders (TORSO_SQUARE: superellipse exponent, 2 = oval,
     // higher = boxier). Both are [height, value] keys, eased between.
     const TORSO_DEPTH = [[-0.08, 0.72], [0.1, 0.72], [0.25, 0.78], [0.35, 0.74], [0.45, 0.69], [0.55, 0.6], [0.64, 0.62]];
-    const TORSO_SQUARE = [[-0.08, 2.1], [0.1, 2.0], [0.3, 2.0], [0.44, 2.3], [0.54, 2.6], [0.64, 2.1]];
+    const TORSO_SQUARE = [[-0.08, 2.1], [0.1, 2.0], [0.3, 2.0], [0.44, 2.3], [0.53, 2.45], [0.6, 2.15], [0.64, 2.0]];
     const keyAt = (keys, y) => {
       if (y <= keys[0][0]) return keys[0][1];
       for (let i = 1; i < keys.length; i++) {
@@ -639,13 +648,40 @@
       }
       return keys[keys.length - 1][1];
     };
-    function torsoBody(outline, mat, segments) {
-      const g = new THREE.LatheGeometry(outline.map(([r, y]) => new THREE.Vector2(r, y)), segments);
-      const p = g.attributes.position;
+    // `smooth` > 0 runs the outline through a spline with that many points
+    // (a dense, smooth shell that can be sculpted); otherwise the corners
+    // are used as given (few, faceted rings). `sculpt(v)` may then move each
+    // vertex (body space, after the depth/squareness reshaping).
+    // `smooth` may instead be a list of heights: the smooth outline is then
+    // sampled at just those heights (closed at both ends), so a few
+    // well-placed rings keep the silhouette while staying low-poly.
+    function torsoBody(outline, mat, segments, smooth = 0, sculpt = null) {
+      let pts = outline.map(([r, y]) => new THREE.Vector2(r, y));
+      if (Array.isArray(smooth)) {
+        const dense = new THREE.SplineCurve(pts).getPoints(400).filter(q => q.x > 1e-4);
+        const at = (h) => {
+          const j = dense.findIndex(q => q.y >= h), i = j < 0 ? dense.length - 1 : Math.max(1, j);
+          const a = dense[i - 1], b = dense[i], t = b.y > a.y ? Math.min(1, Math.max(0, (h - a.y) / (b.y - a.y))) : 0;
+          return new THREE.Vector2(a.x + (b.x - a.x) * t, h);
+        };
+        pts = [pts[0], ...smooth.map(at), pts[pts.length - 1]];
+      } else if (smooth) pts = new THREE.SplineCurve(pts).getPoints(smooth);
+      // `segments` may also be a list of angles (degrees from the front
+      // centre, 0 … 180) for one side, mirrored to the other: columns of
+      // vertices placed where the shape needs them instead of evenly.
+      const cols = Array.isArray(segments) ? [...segments.slice(1).reverse().map(d => -d), ...segments] : null;
+      const g = new THREE.LatheGeometry(pts, cols ? cols.length - 1 : segments);
+      const p = g.attributes.position, v = new THREE.Vector3();
+      if (cols) for (let i = 0; i < p.count; i++) {
+        const r = Math.hypot(p.getX(i), p.getZ(i)), phi = Math.PI + cols[Math.floor(i / pts.length)] * Math.PI / 180;
+        p.setX(i, Math.sin(phi) * r); p.setZ(i, Math.cos(phi) * r);
+      }
       for (let i = 0; i < p.count; i++) {
         const x = p.getX(i), y = p.getY(i), z = p.getZ(i), a = Math.atan2(z, x), n = keyAt(TORSO_SQUARE, y);
         const f = Math.pow(Math.pow(Math.abs(Math.cos(a)), n) + Math.pow(Math.abs(Math.sin(a)), n), -1 / n);
-        p.setXYZ(i, x * f, y, z * f * keyAt(TORSO_DEPTH, y));
+        v.set(x * f, y, z * f * keyAt(TORSO_DEPTH, y));
+        if (sculpt) sculpt(v);
+        p.setXYZ(i, v.x, v.y, v.z);
       }
       g.computeVertexNormals();
       return part(g, mat);
@@ -653,67 +689,111 @@
     torsoShape.add(torsoBody([
       [0, -0.08], [0.12, -0.08], [0.155, -0.03], [0.172, 0.03], [0.168, 0.09],  // hips
       [0.135, 0.15], [0.1, 0.2], [0.088, 0.25],                               // narrow waist
-      [0.104, 0.3], [0.12, 0.35], [0.132, 0.41], [0.142, 0.46], [0.148, 0.5],  // ribcage widening up to the chest
-      [0.15, 0.53], [0.13, 0.57], [0.09, 0.605], [0.05, 0.625], [0, 0.632], // shoulder line, short slope to the neck
+      [0.1, 0.3], [0.112, 0.35], [0.127, 0.41], [0.139, 0.46], [0.146, 0.5],   // ribcage widening up to the chest
+      [0.148, 0.53], [0.125, 0.565], [0.095, 0.585], [0.07, 0.603], [0.045, 0.622], [0, 0.63], // shoulders, trapezius slope to the neck
     ], MAT.suit, 16));
-    // Cuirass: a slightly larger faceted shell over the upper torso, in a light cherry shade.
-    const cuirass = torsoBody([
-      [0, 0.29], [0.106, 0.29], [0.122, 0.34], [0.138, 0.4], [0.152, 0.45], [0.158, 0.5],
-      [0.16, 0.535], [0.14, 0.572], [0.1, 0.6], [0, 0.613],
-    ], (armor(), HIP_LIGHT[1]), 12);    crystalize(cuirass.geometry, 0.05); // light shade (#d6284b), like the hips; breastplates share it
-    torsoShape.add(cuirass);
-    // Breastplates, like a female knight's armour: two broad, shallow,
-    // faceted plate domes rather than round cups — wide and tall for how
-    // little they project, sloping gently into the shell at every edge (a
-    // parabolic profile, not a sphere's), flatter across the top, meeting
-    // at a centre ridge. Each plate is curved back at its sides and top
-    // (`wrap`) so it follows the cuirass round instead of standing off it.
-    // (Plate space: -Z forward, +X her right.)
-    const BUST = {
-      size: [0.086, 0.074, 0.056],   // half-width, half-height, how far each projects
-      x: 0.066, y: 0.462, z: -0.084, // centre of each (body space; -Z forward)
-      wrap: [3.6, 2.4],              // how sharply the sides / top curve back onto the shell
-      slope: 1.6,                    // the upper half drawn out this much taller: rising from the chest to a crisp underline
-      tilt: -0.1, turn: 0.14,        // tipped to face slightly down; turned outward
+    // Cuirass: one sculpted shell from the waist to the collar, in a light
+    // cherry shade (SHADE.cuirass), shaped like a woman's armour:
+    //  - it tapers in hard from the chest to a narrow waist, where its lower
+    //    edge dips to a shallow point at the front (CUIRASS.dip) over the
+    //    faulds, instead of ending in a flat rim;
+    //  - rounded shoulders falling in a gentle trapezius slope to a collar
+    //    around the neck;
+    //  - the breastplates are part of the same forged shell (BUST): two
+    //    broad, shallow domes raised out of the front, rising in a long slope
+    //    from the upper chest to the peak, with a crisp underline below and a
+    //    natural valley between them.
+    const CUIRASS = {
+      dip: 0.032,                     // how far the lower edge points down at the front
+      chestIn: 0.016,                 // how far the upper chest (between collar and breastplates) slopes back in
+      size: [1.14, 1.06],             // the whole shell scaled up: girth (width and depth), height
+      centre: 0.45,                   // height it scales about (her chest), so it stays seated
+      // Low-poly, to match the limbs: a few rings, each at a height that
+      // carries the shape (lower edge, waist, breastplate underline, peak
+      // and top, shoulder, trapezius, collar), and few sides around.
+      rings: [0.25, 0.31, 0.37, 0.397, 0.426, 0.455, 0.493, 0.525, 0.548, 0.585, 0.615, 0.638],
+      // Columns (degrees from the front centre): the valley between the
+      // breastplates, each peak (~34°, see BUST.x) with a slope either
+      // side, then sparser round the sides and back.
+      sides: [0, 17, 34, 51, 68, 90, 118, 150, 180],
     };
-    for (const s of [-1, 1]) {
-      const g = new THREE.SphereGeometry(1, 14, 10), p = g.attributes.position, v = new THREE.Vector3();
-      for (let i = 0; i < p.count; i++) {
-        v.fromBufferAttribute(p, i);
-        const r2 = Math.min(1, v.x * v.x + v.y * v.y);
-        if (v.z < 0) v.z = -(1 - r2) * (v.y > 0 ? 1 - 0.4 * v.y : 1); // shallow dome, flatter on top
-        else v.z *= 0.5;                                                 // backing, sunk into the shell
-        if (v.x * -s > 0.55) v.x = -s * (0.55 + (v.x * -s - 0.55) * 0.4); // inner sides pressed in: the centre ridge
-        const X = v.x * BUST.size[0], Y = v.y * BUST.size[1] * (v.y > 0 ? BUST.slope : 1); // top drawn up into a long slope
-        p.setXYZ(i, X, Y, v.z * BUST.size[2] + BUST.wrap[0] * X * X + BUST.wrap[1] * Math.max(0, Y) * Y);
+    const BUST = {
+      x: 0.088, y: 0.455,             // each peak's centre (body space): set well apart, toward the sides
+      w: 0.081,                       // half-width
+      up: 0.093, down: 0.058,         // how far each rises above the peak / falls below it to the underline
+      depth: 0.062,                   // how far each stands out of the shell
+      under: 0.25,                    // underline crispness (lower = sharper edge below; 2 = soft like the top)
+    };
+    const cuirass = torsoBody([
+      [0, 0.25], [0.097, 0.25], [0.108, 0.3], [0.124, 0.36], [0.142, 0.42], [0.152, 0.47], [0.156, 0.51],  // waist up to the chest
+      [0.16, 0.535], [0.155, 0.553], [0.14, 0.569], [0.115, 0.585], [0.088, 0.599], [0.066, 0.613],       // rounded shoulders, trapezius
+      [0.054, 0.627], [0.05, 0.638], [0, 0.638],                                                          // collar
+    ], (armor(), shade(SHADE.cuirass)), CUIRASS.sides, CUIRASS.rings, (v) => {
+      const len = Math.hypot(v.x, v.z) || 1, front = Math.max(0, -v.z / len);
+      // Lower edge: pointed down at the front, flaring a touch over the faulds.
+      const low = 1 - smoothstep(v.y, 0.25, 0.33);
+      if (low > 0) {
+        const k = front * front * low;
+        v.y -= CUIRASS.dip * k;
+        v.x *= 1 + 0.04 * k; v.z *= 1 + 0.04 * k;
       }
-      g.computeVertexNormals();
-      const cup = part(crystalize(g, 0.03), cuirass.material, s * BUST.x, BUST.y, BUST.z);
-      cup.rotation.set(BUST.tilt, -s * BUST.turn, 0, "YXZ");
-      torsoShape.add(cup);
-    }
+      // Upper chest: sloping back in from the breastplates to the collar.
+      if (v.z < 0) v.z += CUIRASS.chestIn * front * front * smoothstep(v.y, 0.49, 0.56) * (1 - smoothstep(v.y, 0.6, 0.635));
+      // Breastplates: raised out of the front of the shell.
+      if (v.z < 0) {
+        let b = 0;
+        // Across × up/down profiles multiplied: a broad, squarish footprint
+        // rather than a round one.
+        for (const s of [-1, 1]) {
+          const dx = (v.x - s * BUST.x) / BUST.w, dy = v.y - BUST.y, ty = dy / (dy > 0 ? BUST.up : BUST.down);
+          if (dx * dx < 1 && ty * ty < 1) b = Math.max(b, (1 - dx * dx) ** 2 * Math.pow(1 - ty * ty, dy > 0 ? 2 : BUST.under));
+        }
+        v.z -= BUST.depth * b * front;
+      }
+    });
+    // Its facet jitter uses its own random numbers, and the shared sequence is
+    // advanced by as many as the old shell + plates used (364), so every
+    // other armor piece keeps its colour and facets.
+    crystalize(cuirass.geometry, 0.03, mulberry32(4242));
+    for (let i = 0; i < 364; i++) armorRand();
+    // Flat-shaded: every facet catches the light on its own, like cut
+    // crystal, which also shows the breastplates' form from the front.
+    cuirass.material = cuirass.material.clone();
+    cuirass.material.flatShading = true;
+    cuirass.scale.set(CUIRASS.size[0], CUIRASS.size[1], CUIRASS.size[0]);
+    cuirass.position.y = CUIRASS.centre * (1 - CUIRASS.size[1]);
+    cuirass.clear(); // facet edge lines redrawn on the jittered shape
+    cuirass.add(new THREE.LineSegments(new THREE.EdgesGeometry(cuirass.geometry, 28), EDGE_MAT));
+    torsoShape.add(cuirass);
     for (const s of [-1, 1]) {
-      // Hip plates: angular crystal flares at the hips (light shade, see HIP_LIGHT).
-      const hp = part(shard(0.035, 0.08, 0.06), (armor(), HIP_LIGHT[1]), s * 0.16, 0.02, 0);
+      // Hip plates: angular crystal flares at the hips (see SHADE).
+      const hp = part(shard(0.035, 0.08, 0.06), (armor(), shade(SHADE.hipPlates)), s * 0.16, 0.02, 0);
       hp.rotation.z = -s * 0.25;
       torsoShape.add(hp);
     }
-    torsoShape.add(part(shard(0.05, 0.045, 0.028), (armor(), HIP_LIGHT[2]), 0, 0.08, -0.12));               // belt crystal
+    torsoShape.add(part(shard(0.05, 0.045, 0.028), (armor(), shade(SHADE.belt)), 0, 0.08, -0.12));               // belt crystal
     // Faulds: three overlapping crystal bands around the waist, each a short
-    // open lathe ring hugging the body outline at its height; light shades.
-    [[0.12, 0.155, 0.138], [0.17, 0.126, 0.106], [0.22, 0.104, 0.096]].forEach(([y0, r0, r1], k) => {
-      const band = shapedBody([[r0, y0], [r1 + 0.004, y0 + 0.045], [r1 - 0.01, y0 + 0.055]], (armor(), HIP_LIGHT[k % 2]), 0.75, 10);
+    // open lathe ring hugging the body outline at its height (see SHADE).
+    [[0.12, 0.155, 0.138], [0.168, 0.13, 0.106], [0.212, 0.104, 0.094]].forEach(([y0, r0, r1], k) => {
+      const band = shapedBody([[r0, y0], [r1 + 0.004, y0 + 0.045], [r1 - 0.01, y0 + 0.055]], (armor(), shade(SHADE.faulds[k])), 0.75, 10);
       crystalize(band.geometry, 0.06);
       torsoShape.add(band);
     });
     // Hip guard: a faceted cherry-crystal shell over the hips and pelvis,
     // just outside the body outline (a smooth outline through the points,
-    // light facet jitter), in the lightest shade, like the seat.
+    // light facet jitter), in the same shade as the seat (see SHADE).
     const HIP_OUTLINE = [[0.11, -0.09], [0.152, -0.045], [0.178, 0.02], [0.18, 0.08], [0.166, 0.125]];
+    // Low-poly like the cuirass and limbs (LOW_POLY: sides, rings). The hip
+    // guard and seat jitter their facets with their own random numbers and
+    // advance the shared sequence by what the old dense versions used (375,
+    // 430 each), so every other armor piece keeps its colour.
+    const LOW_POLY = { hipGuard: [14, 6], seat: [12, 8] };
     const hipGeo = new THREE.LatheGeometry(
-      new THREE.SplineCurve(HIP_OUTLINE.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(14), 24);
+      new THREE.SplineCurve(HIP_OUTLINE.map(([r, y]) => new THREE.Vector2(r, y))).getPoints(LOW_POLY.hipGuard[1]), LOW_POLY.hipGuard[0]);
     hipGeo.scale(1, 1, 0.75);
-    const hipGuard = part(crystalize(hipGeo, 0.03), (armor(), HIP_LIGHT[2]));
+    crystalize(hipGeo, 0.03, mulberry32(4243));
+    for (let i = 0; i < 375; i++) armorRand();
+    const hipGuard = part(hipGeo, (armor(), shade(SHADE.hipGuard)));
     hipGuard.material = hipGuard.material.clone();
     hipGuard.material.side = THREE.DoubleSide; // its open bottom rim can show from low angles
     torsoShape.add(hipGuard);
@@ -729,8 +809,9 @@
                                      // inner edges nearly touching, deep enough to merge into the hip guard
       tilt: -0.2, turn: 0.12,        // lower curve back; faces turned slightly outward
     };
+    const seatRand = mulberry32(4244);
     for (const s of [-1, 1]) {
-      const g = new THREE.SphereGeometry(1, 24, 18), p = g.attributes.position, v = new THREE.Vector3();
+      const g = new THREE.SphereGeometry(1, ...LOW_POLY.seat), p = g.attributes.position, v = new THREE.Vector3();
       for (let i = 0; i < p.count; i++) {
         v.fromBufferAttribute(p, i);
         if (v.y < 0) v.z *= 1 + 0.18 * -v.y;                            // fuller low down
@@ -740,7 +821,10 @@
         p.setXYZ(i, v.x * SEAT.size[0], v.y * SEAT.size[1], v.z * SEAT.size[2]);
       }
       g.computeVertexNormals();
-      const cheek = part(crystalize(g, 0.025), hipGuard.material, s * SEAT.x, SEAT.y, SEAT.z);
+      crystalize(g, 0.025, seatRand);
+      for (let i = 0; i < 430; i++) armorRand();
+      const cheek = part(g, hipGuard.material, s * SEAT.x, SEAT.y, SEAT.z);
+      cheek.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 28), EDGE_MAT)); // facet lines like the rest of her armor
       cheek.rotation.set(SEAT.tilt, s * SEAT.turn, 0);
       torsoShape.add(cheek);
     }
@@ -899,10 +983,13 @@
     // with glossy reflections, not true refraction: real "transmission"
     // makes the renderer draw the whole scene a second time every frame
     // just for this blade (it nearly doubled the GPU work).
-    // About as long as a leg overall. It hangs off its own pivot
+    // A long blade, well past leg length. It hangs off its own pivot
     // (joints.sword) in the fist, so later animation can swing it.
     // Hand space: -Z is forward out of the fist, +Y up.
-    const BLADE_LEN = 0.76, BLADE_W = 0.044;
+    // BLADE_GROWTH: how much longer it is than the original 0.76 (the slash
+    // trails and cuts are measured in blade lengths, so they grow with it).
+    const BLADE_GROWTH = 1.5;
+    const BLADE_LEN = 0.76 * BLADE_GROWTH, BLADE_W = 0.053;
     const BLADE_MAT = new THREE.MeshPhysicalMaterial({
       color: 0xffc8d4,             // pale cherry-pink glass
       metalness: 0, roughness: 0.04,
@@ -935,6 +1022,7 @@
       { name: "dagger", dir: handDir(Math.cos(GRIP_BACK), Math.sin(GRIP_BACK)), edge: handDir(-Math.sin(GRIP_BACK), Math.cos(GRIP_BACK)) },
     ];
     let gripMode = 0; // index into GRIPS
+    let bladeGeo;     // the blade's shape (the energy glow shells are grown from it)
     {
       // Blade: an uneven, broken-glass outline (x = width, y = along the
       // blade, as fractions), tapering to an off-centre point, then
@@ -950,20 +1038,24 @@
       g.rotateX(-Math.PI / 2);     // length runs forward (-Z), thickness up (Y)
       g.rotateZ(Math.PI / 2);      // stand it on edge: width up and down, flat faces to the sides
       g.computeVertexNormals();
+      bladeGeo = g;
       const blade = new THREE.Mesh(g, BLADE_MAT);
       blade.position.z = -0.075;   // starts just past the guard
       blade.add(new THREE.LineSegments(new THREE.EdgesGeometry(g, 20), BLADE_EDGE_MAT));
       sword.add(blade);            // no shadow: clear glass shouldn't cast a solid one
     }
-    // Grip, guard and pommel.
-    const grip = part(new THREE.CylinderGeometry(0.013, 0.015, 0.13, 6).rotateX(Math.PI / 2), MAT.trim, 0, 0, -0.005);
+    // Grip, guard and pommel. The fist sits just behind the guard; the
+    // handle (HANDLE_LEN, twice the original 0.13) runs back from the guard
+    // past the fist, so the blade stays where it was in her hand.
+    const HANDLE_LEN = 0.26;
+    const grip = part(new THREE.CylinderGeometry(0.013, 0.015, HANDLE_LEN, 6).rotateX(Math.PI / 2), MAT.trim, 0, 0, -0.07 + HANDLE_LEN / 2);
     sword.add(grip);
     for (const s of [-1, 1]) {
-      const prong = part(shard(0.011, 0.03, 0.009), armor(), 0, s * 0.026, -0.07); // guard: crystal prongs above and below the blade
+      const prong = part(shard(0.011, 0.03, 0.009), armor(), 0, s * 0.031, -0.07); // guard: crystal prongs above and below the blade
       prong.rotation.x = s * 0.35;                                                  // swept slightly forward
       sword.add(prong);
     }
-    const pommel = part(shard(0.014, 0.024, 0.014), armor(), 0, 0, 0.078);
+    const pommel = part(shard(0.014, 0.024, 0.014), armor(), 0, 0, -0.07 + HANDLE_LEN + 0.018);
     pommel.rotation.x = Math.PI / 2; // points back out of the fist
     sword.add(pommel);
 
@@ -1044,12 +1136,14 @@
       lean: 0, bank: 0, bob: 0, headX: 0, tail: 0, twist: 0,
       pullX: 0, pullY: 0, pullZ: 0,                 // a slash dragging her whole body after the sword
       palm: 0,                                      // 0 relaxed hands … 1 palms open, facing forward (the beam)
+      tiltX: 0, tiltZ: 0,                           // tornado tilt: which way (body space x/z) and how far (length, radians) her spin axis tips
       shLx: 0, shLz: 0, elL: 0, shRx: 0, shRz: 0, elR: 0,
       hipL: 0, hipLz: 0, kneeL: 0, hipR: 0, hipRz: 0, kneeR: 0,
     };
     const goal = { ...pose }; // targets, recomputed every frame
     let lastYaw = 0, animTime = 0;
     const qRig = new THREE.Quaternion(), qHand = new THREE.Quaternion();
+    const qTilt = new THREE.Quaternion(), vTiltAxis = new THREE.Vector3();
     const swordRel = new THREE.Quaternion();  // sword orientation in rig space (smoothed)
     const qSwordGoal = new THREE.Quaternion(), mBasis = new THREE.Matrix4();
     const vX = new THREE.Vector3(), vY = new THREE.Vector3(), vZ = new THREE.Vector3();
@@ -1192,8 +1286,59 @@
       if (combo.step < 0) startSlash(i);
       else combo.queued = i;
     }
+    // Tornado slash: holding the attack (left mouse, or that slash's number
+    // key) through a spin slash's wind-up (standard 4, underhand 3) keeps
+    // her spinning, sword held straight out, for as long as it's held.
+    // Each full turn is a fresh cut (anything can be hit again), and an
+    // energy tornado costs `cost` crystal energy per turn (when it runs out
+    // the tornado carries on as a plain one). On release she finishes the
+    // turn she's in, then carries on into the slash's rising cut.
+    const TORNADO = {
+      entry: 0.3,                 // how far into the slash (fraction of its swing) the spin can be held
+      speed: 2.6 * Math.PI * 2,   // radians / s (energy tornadoes turn at ENERGY_SLASH_SPEED of this)
+      cost: 6,                    // crystal energy per turn, energy tornado
+      dir: new THREE.Vector3(1, -0.12, -0.1).normalize(), // blade in body space: straight out to her right, a touch low
+      edge: new THREE.Vector3(0, 0, -1),                  // edge leading the turn
+      // Her spin axis tilts with her flight: tipped toward the way she's
+      // travelling, like a helicopter pushing forward (up to `tiltMax` at
+      // full flying speed); upright while rising; and while descending,
+      // pitched over head-first into a diving corkscrew: her body lined up
+      // with her flight path, head pointing down it (fully so by
+      // `diveSpeed` units / s of descent; never more than `diveMax` from
+      // upright, so a straight drop isn't quite upside down).
+      tiltMax: 0.5, diveMax: 2.6, diveSpeed: 8,
+    };
+    let attackMouseDown = false;
+    const attackHeld = () => attackMouseDown || keys.has("Digit" + (combo.step + 1));
+    function updateTornado(dt, cur) {
+      if (!cur.spin || combo.tornadoDone) return;
+      const entryT = TORNADO.entry * cur.dur;
+      if (!combo.tornado) {
+        if (combo.t < entryT) return;
+        if (!attackHeld()) { combo.tornadoDone = true; return; } // passed the point without holding: a normal spin slash
+        combo.tornado = true; combo.releasing = false;
+      }
+      combo.t = entryT; // the slash's own timeline waits while she spins
+      if (!attackHeld()) combo.releasing = true;
+      const before = combo.spinExtra;
+      combo.spinExtra += TORNADO.speed * (combo.energy ? ENERGY_SLASH_SPEED : 1) * dt;
+      if (combo.energy) stats.sinceUse = 0; // no refilling while an energy tornado is burning it
+      const turn = Math.PI * 2, crossed = Math.floor(combo.spinExtra / turn) > Math.floor(before / turn);
+      if (!crossed) return;
+      if (combo.releasing) {   // let go: finish on a whole turn, then on into the rising cut
+        combo.spinExtra = Math.floor(combo.spinExtra / turn) * turn;
+        combo.tornado = false; combo.tornadoDone = true;
+        return;
+      }
+      combo.slashId = trails[activeTrail].slashId = ++slashCounter; // a fresh cut each turn
+      if (combo.energy) {
+        if (stats.energy >= TORNADO.cost) spendEnergy(TORNADO.cost);
+        else { combo.energy = false; trails[activeTrail].energy = false; energyShort(); }
+      }
+    }
     function startSlash(i) {
       combo.step = i; combo.t = 0; combo.queued = -1;
+      combo.tornado = false; combo.tornadoDone = false; combo.releasing = false; combo.spinExtra = 0;
       combo.set = SLASH_SETS[gripMode];
       // Energy slash: Q held as the slash starts, and enough crystal energy.
       combo.energy = false;
@@ -1210,8 +1355,9 @@
     }
     function updateCombo(dt) {
       if (combo.step < 0) { combo.window = Math.max(0, combo.window - dt); return; }
-      combo.t += dt;
+      combo.t += dt * (combo.energy ? ENERGY_SLASH_SPEED : 1); // energy slashes play slower, heavier
       const cur = combo.set[combo.step];
+      updateTornado(dt, cur);
       if (combo.t >= cur.dur + (cur.hold || 0)) {   // swing, then the held finish
         if (combo.queued >= 0) startSlash(combo.queued);
         else {
@@ -1245,16 +1391,35 @@
     // fading to black = invisible.
     const SLASH_REACH = 1.0, SLASH_LIFE = 0.3, SLASH_DRIFT = 1.6 * CHAR_SCALE; // drift in world units / s
     const TRAIL_N = 28;
-    const PLAIN_LOOK = { rgb: [1.0, 0.42, 0.58], rows: [0, 0.8, 0.88, 1], glow: [0.12, 0.85, 1.0, 0.3] };
+    // (Six rows: the same glow curve as the original four-row look, just
+    // sampled finer, so plain and energy slashes can share a ribbon.)
+    const PLAIN_LOOK = { rgb: [1.0, 0.42, 0.58], rows: [0, 0.4, 0.8, 0.84, 0.88, 1], glow: [0.12, 0.485, 0.85, 0.925, 1.0, 0.3] };
     // Energy slashes: the wave reaches ENERGY_WAVE_REACH times as far from
     // her hand as a plain slash line, rushes outward faster, lingers
     // longer, and burns whiter (the beam's colours). It's thicker too: the
     // bright band spans much more of the crescent, and a second ribbon
     // crosses it along that band (ENERGY_THICK wide, swelling as it
-    // travels), so it has body even seen edge-on.
-    const ENERGY_WAVE_REACH = 4, ENERGY_DRIFT = 3, ENERGY_LIFE = 0.45;
-    const ENERGY_THICK = 0.3 * CHAR_SCALE, ENERGY_SWELL = 2.5; // world units; grows to (1 + SWELL)× by the end
-    const ENERGY_LOOK = { rgb: [1.0, 0.78, 0.86], rows: [0, 0.55, 0.85, 1], glow: [0.22, 1.2, 1.45, 0.65], band: 0.72 };
+    // travels), so it has body even seen edge-on. Like the beam, its bright
+    // band is layered: a white-hot core edged on both sides by a thin seam of
+    // Black Hole Purple, inside the pink glow — across the crescent (rows)
+    // and across the crossing ribbon alike. (`rgb` may give one colour per row.)
+    const BLACK_HOLE_PURPLE = 0xa94cc6; // a light, pinkish violet (the beam's purple band too)
+    // (Its reach is in blade lengths: divided by BLADE_GROWTH so the wave
+    // goes as far as it did before the blade got longer.)
+    const ENERGY_WAVE_REACH = 4 / BLADE_GROWTH, ENERGY_DRIFT = 3, ENERGY_LIFE = 0.45;
+    const ENERGY_THICK = 0.48 * CHAR_SCALE, ENERGY_SWELL = 2.5; // world units; grows to (1 + SWELL)× by the end
+    const ENERGY_SLASH_SPEED = 0.85; // energy slashes (swing, held finish and all) play at this speed: 15% slower, heavier
+    const E_PINK = [1.0, 0.68, 0.8], E_CORE = [1.0, 0.94, 0.97], E_PURPLE = new THREE.Color(BLACK_HOLE_PURPLE).toArray();
+    const ENERGY_LOOK = {
+      rows: [0, 0.36, 0.6, 0.76, 0.9, 1],                       // inner edge … outer edge: a wide, thick bright band
+      rgb: [E_PINK, E_PINK, E_PURPLE, E_CORE, E_PURPLE, E_PINK],
+      glow: [0.35, 1.25, 1.4, 1.8, 1.4, 0.8],
+      band: 0.76,                                               // the core row: where the crossing ribbon runs
+    };
+    // The crossing ribbon, edge to edge (fractions of its half-width): fades
+    // out at both edges, purple, white core in the middle.
+    const CROSS_ROWS = [-1, -0.42, 0, 0.42, 1];
+    const CROSS_RGB = [E_PURPLE, E_PURPLE, E_CORE, E_PURPLE, E_PURPLE], CROSS_GLOW = [0, 1.3, 1.6, 1.3, 0];
     const trailMat = new THREE.MeshBasicMaterial({
       vertexColors: true, transparent: true, blending: THREE.AdditiveBlending,
       depthWrite: false, side: THREE.DoubleSide,
@@ -1281,7 +1446,7 @@
     }
     // A trail: the crescent ribbon, plus the crossing ribbon energy waves use.
     // samples: [{ pts: [4 row positions], band, normal, out, age }] in world space, oldest first.
-    const makeTrail = () => ({ main: makeRibbon(4), cross: makeRibbon(3), samples: [], energy: false });
+    const makeTrail = () => ({ main: makeRibbon(ENERGY_LOOK.rows.length), cross: makeRibbon(CROSS_ROWS.length), samples: [], energy: false });
     const trails = [makeTrail(), makeTrail()];
     let slashReach = SLASH_REACH; // this slash's reach (SLASH_REACH × its `reach`)
     let activeTrail = 0;
@@ -1291,10 +1456,11 @@
       const o = i * rb.rows * 3;
       for (let r = 0; r < rb.rows; r++) {
         positions[r].toArray(rb.pos, o + r * 3);
-        for (let c = 0; c < 3; c++) rb.col[o + r * 3 + c] = rgb[c] * brightness * glow[r];
+        const rowRgb = Array.isArray(rgb[0]) ? rgb[r] : rgb; // one colour, or one per row
+        for (let c = 0; c < 3; c++) rb.col[o + r * 3 + c] = rowRgb[c] * brightness * glow[r];
       }
     }
-    const crossPts = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], CROSS_GLOW = [0, 1.1, 0];
+    const crossPts = CROSS_ROWS.map(() => new THREE.Vector3());
     function updateTrails(dt, sampling) {
       trails.forEach((tr, ti) => {
         const S = tr.samples, look = tr.energy ? ENERGY_LOOK : PLAIN_LOOK;
@@ -1315,7 +1481,7 @@
           sword.getWorldQuaternion(qSwordWorld);
           S.push({
             pts, band: at(look.band || 0.8), age: 0,
-            out: pts[3].clone().sub(pts[0]).normalize(),
+            out: pts[pts.length - 1].clone().sub(pts[0]).normalize(),
             normal: new THREE.Vector3(1, 0, 0).applyQuaternion(qSwordWorld), // the blade's flat face = across the swing
           });
           if (S.length > TRAIL_N) S.shift();
@@ -1331,10 +1497,8 @@
           writeSlice(tr.main, i, s.pts, b, look.rgb, look.glow);
           if (tr.energy) {
             const w = ENERGY_THICK * (1 + ENERGY_SWELL * s.age / life) / 2;
-            crossPts[0].copy(s.band).addScaledVector(s.normal, -w);
-            crossPts[1].copy(s.band);
-            crossPts[2].copy(s.band).addScaledVector(s.normal, w);
-            writeSlice(tr.cross, i, crossPts, b, look.rgb, CROSS_GLOW);
+            CROSS_ROWS.forEach((f, r) => crossPts[r].copy(s.band).addScaledVector(s.normal, f * w));
+            writeSlice(tr.cross, i, crossPts, b, CROSS_RGB, CROSS_GLOW);
           }
         }
         for (const rb of [tr.main, tr.cross]) {
@@ -1352,11 +1516,16 @@
     // moment (the ball swells), shoots out fast, holds while the button is
     // held, and dies down on release. It waits for a slash to finish, and
     // slashing is locked out while it's firing.
-    // Layers, inside out: white-hot core, pink glow, wide faint cherry halo.
+    // Layers, inside out: white-hot core, a thin band of Black Hole Purple,
+    // pink glow, wide faint cherry halo. The glows add light (additive); the
+    // purple band is drawn over them as solid colour (normal blending) so it
+    // shows as a dark violet seam rather than washing out to lilac, and the
+    // core is drawn last, on top of it. Outer layers are drawn first.
     const BEAM_RANGE = 400, BEAM_SPEED = 900;    // world units; how fast the front shoots out (units / s)
     const BEAM_CHARGE = 0.14, BEAM_FADE = 0.16;  // seconds
-    const BEAM_LAYERS = [                         // [colour, opacity, beam radius, focal-ball radius] (world units)
+    const BEAM_LAYERS = [                         // [colour, opacity, beam radius, focal-ball radius (world units), solid?]
       [0xffffff, 1.0, 0.045, 0.1],
+      [BLACK_HOLE_PURPLE, 0.85, 0.062, 0.128, true],
       [0xffb8cc, 0.55, 0.1, 0.17],
       [0xe8476a, 0.22, 0.22, 0.32],
     ];
@@ -1401,13 +1570,13 @@
     scene.add(beamGroup);
     const beamShaftGeo = new THREE.CylinderGeometry(1, 1, 1, 20, 1, true).translate(0, 0.5, 0); // runs 0 … 1 along +Y
     const beamBallGeo = new THREE.SphereGeometry(1, 20, 14);
-    const beamParts = BEAM_LAYERS.map(([color, opacity, r, rBall]) => {
+    const beamParts = BEAM_LAYERS.map(([color, opacity, r, rBall, solid], i) => {
       const mat = new THREE.MeshBasicMaterial({
-        color, transparent: true, opacity, blending: THREE.AdditiveBlending,
+        color, transparent: true, opacity, blending: solid ? THREE.NormalBlending : THREE.AdditiveBlending,
         depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
       });
       const shaft = new THREE.Mesh(beamShaftGeo, mat), ball = new THREE.Mesh(beamBallGeo, mat), end = new THREE.Mesh(beamBallGeo, mat);
-      for (const m of [shaft, ball, end]) { m.frustumCulled = false; beamGroup.add(m); }
+      for (const m of [shaft, ball, end]) { m.frustumCulled = false; m.renderOrder = 10 + BEAM_LAYERS.length - i; beamGroup.add(m); } // outer layers first
       return { shaft, ball, end, r, rBall };
     });
     // One shared point light for all the energy effects (beam, orb,
@@ -1913,7 +2082,7 @@
         cutAlong(targets, bladeAt(0), bladeAt(far), bladeNormal, combo.energy, combo.slashId);
       }
       // An energy wave keeps cutting as it travels out.
-      for (const t of waves) for (const s of t.samples) cutAlong(targets, s.pts[1], s.pts[3], s.normal, true, t.slashId);
+      for (const t of waves) for (const s of t.samples) cutAlong(targets, s.pts[1], s.pts[s.pts.length - 1], s.normal, true, t.slashId); // mid-crescent to the outer edge
     }
 
     // -- Explosions. --
@@ -2065,8 +2234,36 @@
     }
 
     const qRest = new THREE.Quaternion();
-    const BLADE_EMISSIVE = BLADE_MAT.emissive.clone(), BLADE_EMISSIVE_HOT = new THREE.Color(0xffb8cc);
-    let swordGlow = 0; // 0 … 1, how much the blade is blazing (energy slashes)
+    // Sword energy glow: while Q is held (energy slashes, charging an orb)
+    // or right-click is held (the beam), the blade burns with the beam's
+    // colours (like BEAM_LAYERS), in shells grown from the blade's own
+    // shape: a white-hot core down its middle, a thin seam of Black Hole
+    // Purple, then pink, then a soft cherry halo. The outer shells draw
+    // first, then the glass, then the core over it (renderOrder).
+    const BLADE_EMISSIVE = BLADE_MAT.emissive.clone(), BLADE_EMISSIVE_HOT = new THREE.Color(0xfff0f4);
+    const BLADE_GLOW_LAYERS = [ // [colour, opacity, thickness ×, width ×, length ×, solid?]
+      [0xffffff, 0.9, 1.4, 0.6, 0.97],                // white-hot core down the middle, drawn over the glass
+      [BLACK_HOLE_PURPLE, 0.75, 2.6, 1.22, 1.02, true],
+      [0xffb8cc, 0.45, 4.5, 1.6, 1.05],
+      [0xe8476a, 0.2, 8, 2.3, 1.09],
+    ];
+    const bladeGlow = new THREE.Group();
+    bladeGlow.position.z = -0.075; // where the blade starts
+    sword.add(bladeGlow);
+    const bladeGlowParts = BLADE_GLOW_LAYERS.map(([color, opacity, sx, sy, sz, solid], i) => {
+      const mat = new THREE.MeshBasicMaterial({
+        color, transparent: true, opacity: 0, blending: solid ? THREE.NormalBlending : THREE.AdditiveBlending,
+        depthWrite: false, toneMapped: false, side: THREE.DoubleSide,
+      });
+      const m = new THREE.Mesh(bladeGeo, mat);
+      m.scale.set(sx, sy, sz);
+      m.renderOrder = i ? -i : 1; // outer layers first, then the glass, then the core over it
+      m.visible = false;
+      bladeGlow.add(m);
+      return { m, opacity };
+    });
+    let swordGlow = 0; // 0 … 1, how much the blade is blazing
+    const swordCharged = () => (combo.step >= 0 && combo.energy) || beam.held || orbCast.charging || (keys.has("KeyQ") && stats.energy > 0);
     const BEAM_SWORD_DIR = new THREE.Vector3(0.12, -0.35, 1).normalize(); // while firing: blade tucked back under the forearm
     const BEAM_SWORD_EDGE = new THREE.Vector3(0, -1, 0);
 
@@ -2079,10 +2276,16 @@
       animTime += dt;
       updateCombo(dt);
       updateEnergy(dt);
-      // Energy slash: the blade blazes with the beam's light while it lasts.
-      swordGlow += ((combo.step >= 0 && combo.energy ? 1 : 0) - swordGlow) * (1 - Math.exp(-14 * dt));
+      // Q / right-click held: the blade blazes with the beam's colours.
+      swordGlow += ((swordCharged() ? 1 : 0) - swordGlow) * (1 - Math.exp(-10 * dt));
       BLADE_MAT.emissive.lerpColors(BLADE_EMISSIVE, BLADE_EMISSIVE_HOT, swordGlow);
       BLADE_MAT.emissiveIntensity = 0.12 + 1.6 * swordGlow;
+      const flicker = 1 + 0.1 * Math.sin(animTime * 29) * Math.sin(animTime * 17);
+      for (const { m, opacity } of bladeGlowParts) {
+        m.visible = swordGlow > 0.01;
+        m.material.opacity = opacity * swordGlow * flicker;
+      }
+      if (swordGlow > 0.01) requestFxLight(bladeAt(0.5), 1.5 * swordGlow, 4);
       const fwd = vel.x * -Math.sin(yaw) + vel.z * -Math.cos(yaw); // speed along facing
       const side = vel.x * Math.cos(yaw) - vel.z * Math.sin(yaw);  // speed to the right
       const flat = Math.hypot(vel.x, vel.z);
@@ -2124,7 +2327,7 @@
         });
       }
 
-      Object.assign(goal, { pullX: 0, pullY: 0, pullZ: 0, hipLz: 0, hipRz: 0, palm: 0 });
+      Object.assign(goal, { pullX: 0, pullY: 0, pullZ: 0, hipLz: 0, hipRz: 0, palm: 0, tiltX: 0, tiltZ: 0 });
 
       // Attacking: the slash drives the right arm and the blade, and her
       // whole body follows the blade: she turns toward where it points,
@@ -2144,7 +2347,7 @@
         goal.shRz = lerp(a0[1], a1[1], e);
         goal.elR = lerp(a0[2], a1[2], e);
         if (atk.lean) goal.lean += lerp(atk.lean[0], atk.lean[1], e);
-        if (atk.spin) spinAngle = Math.PI * 2 * ease(Math.min(1, u / 0.85)); // a full turn to the left
+        if (atk.spin) spinAngle = Math.PI * 2 * ease(Math.min(1, u / 0.85)) + combo.spinExtra; // a full turn to the left (+ any tornado turns)
         if (atk.path) {
           pathPoint(atk, e, slashDir);
           pathPoint(atk, Math.min(1, e + 0.02), pathAhead);
@@ -2173,6 +2376,27 @@
         goal.elL = 0.5;
         // The slash's leg stance.
         [goal.hipL, goal.hipLz, goal.kneeL, goal.hipR, goal.hipRz, goal.kneeR] = atk.legs;
+        // Tornado (see TORNADO): spinning upright with the sword arm straight
+        // out to her side and the free arm out the other way, legs together
+        // and pointed, lifted a little; the blade cuts the whole way round.
+        if (combo.tornado) {
+          bladeDir = TORNADO.dir; bladeEdge = TORNADO.edge;
+          sweeping = true;
+          goal.shRx = 0.15; goal.shRz = 1.45; goal.elR = 0.05;
+          goal.shLx = 0.2; goal.shLz = -1.2; goal.elL = 0.3;
+          goal.twist = 0; goal.bank = -0.08; goal.lean = -0.05;
+          goal.pullX = 0; goal.pullZ = 0; goal.pullY = 0.06;
+          [goal.hipL, goal.hipLz, goal.kneeL, goal.hipR, goal.hipRz, goal.kneeR] = [-0.05, 0.04, -0.05, -0.05, -0.04, -0.05];
+          // Tilt with her flight (TORNADO.tiltMax / diveMax): toward her
+          // horizontal travel (body space: `side` right, `fwd` ahead), less
+          // while rising, and over into a dive while descending.
+          const rising = smoothstep(vel.y, 1, 6), diving = smoothstep(-vel.y, 1.5, TORNADO.diveSpeed);
+          const travel = Math.min(TORNADO.tiltMax, Math.hypot(side, fwd) / FLY_SPEED * TORNADO.tiltMax) * (1 - 0.85 * rising);
+          const divePath = Math.PI / 2 + Math.atan2(-vel.y, Math.hypot(side, fwd));    // from upright to head-first along her path
+          const ang = Math.min(TORNADO.diveMax, lerp(travel, divePath, diving));
+          const dx = side, dz = fwd + 0.5, dl = Math.hypot(dx, dz) || 1; // straight ahead when barely moving
+          goal.tiltX = dx / dl * ang; goal.tiltZ = -dz / dl * ang;      // body space: +x right, -z ahead
+        }
       }
 
       // Firing the beam: both arms straight out ahead (tilted with where
@@ -2214,6 +2438,9 @@
 
       rig.position.set(pose.pullX, HIP_Y + pose.bob + pose.pullY, pose.pullZ);
       rig.rotation.set(pose.lean, pose.twist + spinAngle, pose.bank);
+      // Tornado tilt: tip the whole (spinning) body over toward (tiltX, tiltZ).
+      const tilt = Math.hypot(pose.tiltX, pose.tiltZ);
+      if (tilt > 1e-4) rig.quaternion.premultiply(qTilt.setFromAxisAngle(vTiltAxis.set(pose.tiltZ / tilt, 0, -pose.tiltX / tilt), tilt));
       joints.head.rotation.x = pose.headX;
       // Hair rests at HAIR_DIR when pose.tail = 0.35 (standing); more tilts
       // every strand further back (+Z), less lets it rise.
@@ -2306,18 +2533,19 @@
     // energy orb instead, thrown on release (see updateOrbs).
     document.addEventListener("mousedown", (ev) => {
       if (document.pointerLockElement !== renderer.domElement || activePanel) return;
-      if (ev.button === 0) attackClick();
+      if (ev.button === 0) { attackMouseDown = true; attackClick(); }
       else if (ev.button === 2 && keys.has("KeyQ")) startOrbCharge();
       else if (ev.button === 2) { beam.held = true; beam.warned = false; }
     });
     document.addEventListener("mouseup", (ev) => {
+      if (ev.button === 0) attackMouseDown = false; // (ends a tornado slash)
       if (ev.button !== 2) return;
       beam.held = false;
       releaseOrb();
     });
     document.addEventListener("contextmenu", (ev) => ev.preventDefault()); // right-click is the beam, not a menu
     document.addEventListener("pointerlockchange", () => {
-      if (document.pointerLockElement !== renderer.domElement) { beam.held = false; releaseOrb(); } // let go when paused
+      if (document.pointerLockElement !== renderer.domElement) { beam.held = false; attackMouseDown = false; releaseOrb(); } // let go when paused
     });
 
     const keys = new Set();
