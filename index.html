@@ -181,6 +181,7 @@
   </div>
 
   <!-- An import map lets us `import * as THREE from "three"` straight from a CDN — no build step. -->
+  <script src="js/levels.js"></script> <!-- LEVELS: the level definitions -->
   <script type="importmap">
     { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
   </script>
@@ -201,7 +202,10 @@
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
       };
     }
-    const rand = mulberry32(1337);
+    // The level being played (see js/levels.js): everything about the
+    // world below — ground, sky, light, scenery, limits — comes from it.
+    const LEVEL = LEVELS.desert;
+    const rand = mulberry32(LEVEL.seed);
 
     // Value noise: random heights on an integer grid, smoothly blended between.
     function hash(x, z) {
@@ -225,11 +229,12 @@
 
     // The ground height at any (x, z). Used both to BUILD the terrain mesh
     // and to COLLIDE with it, so what you see is what you stand on.
+    const { dunes, lumps, rim } = LEVEL.terrain;
     function heightAt(x, z) {
-      let h = (fbm(x * 0.01, z * 0.01, 4) - 0.5) * 24;  // big rolling dunes, ±12
-      h += (noise(x * 0.08, z * 0.08) - 0.5) * 2;       // small lumps
+      let h = (fbm(x * dunes.scale, z * dunes.scale, dunes.octaves) - 0.5) * dunes.height; // big rolling dunes
+      h += (noise(x * lumps.scale, z * lumps.scale) - 0.5) * lumps.height;               // small lumps
       const r = Math.hypot(x, z);
-      h += smoothstep(r, 190, 380) * 70;                // a rising rim that hides the world's edge
+      h += smoothstep(r, rim.from, rim.to) * rim.height;                                 // a rising rim that hides the world's edge
       return h;
     }
 
@@ -247,9 +252,9 @@
     document.body.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const HORIZON = 0xe8834f; // dusty orange — shared by the sky's horizon and the fog
+    const HORIZON = LEVEL.sky.horizon; // shared by the sky's horizon and the fog
     // Fog fades distant things into the horizon color, which sells the depth.
-    scene.fog = new THREE.Fog(HORIZON, 50, 420);
+    scene.fog = new THREE.Fog(HORIZON, LEVEL.fog.near, LEVEL.fog.far);
 
     // Far clip is large now that the world is big and we can fly high.
     const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 1500);
@@ -259,7 +264,7 @@
     //    camera, painted by a small shader: indigo overhead fading to mauve
     //    then orange at the horizon, with a glowing sun disc.
     // ---------------------------------------------------------------------
-    const SUN_DIR = new THREE.Vector3(0.3, 0.12, -1).normalize(); // low in the sky, ahead of spawn
+    const SUN_DIR = new THREE.Vector3(...LEVEL.sky.sunDir).normalize();
 
     const sky = new THREE.Mesh(
       new THREE.SphereGeometry(1000, 32, 16),
@@ -267,10 +272,10 @@
         side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false,
         uniforms: {
           sunDir:  { value: SUN_DIR },
-          zenith:  { value: new THREE.Color(0x1d2150) },
-          mid:     { value: new THREE.Color(0x7a3c66) },
+          zenith:  { value: new THREE.Color(LEVEL.sky.zenith) },
+          mid:     { value: new THREE.Color(LEVEL.sky.mid) },
           horizon: { value: new THREE.Color(HORIZON) },
-          glow:    { value: new THREE.Color(0xffc27a) },
+          glow:    { value: new THREE.Color(LEVEL.sky.glow) },
         },
         vertexShader: /* glsl */ `
           varying vec3 vDir;
@@ -301,8 +306,8 @@
 
     // Lights: a warm low sun that casts long shadows, plus a sky/ground fill
     // (peach from above, deep rust bounced up from the sand).
-    scene.add(new THREE.HemisphereLight(0xffa07a, 0x4a2418, 1.0));
-    const sun = new THREE.DirectionalLight(0xff9a5c, 3.0);
+    scene.add(new THREE.HemisphereLight(LEVEL.light.sky, LEVEL.light.ground, LEVEL.light.fill));
+    const sun = new THREE.DirectionalLight(LEVEL.light.sun, LEVEL.light.sunPower);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     sun.shadow.bias = -0.0005;
@@ -316,7 +321,7 @@
     //    a color per triangle — sandy rust in the lows, deeper rust up high,
     //    gray-brown rock on steep slopes, plus random speckle for "pebbly".
     // ---------------------------------------------------------------------
-    const TERRAIN_SIZE = 900, TERRAIN_SEGMENTS = 300; // 3 units per grid cell
+    const TERRAIN_SIZE = LEVEL.terrain.size, TERRAIN_SEGMENTS = LEVEL.terrain.segments;
     let terrainGeo = new THREE.PlaneGeometry(TERRAIN_SIZE, TERRAIN_SIZE, TERRAIN_SEGMENTS, TERRAIN_SEGMENTS);
     terrainGeo.rotateX(-Math.PI / 2); // lay it flat: now x/z are the ground, y is up
     const tp = terrainGeo.attributes.position;
@@ -325,14 +330,15 @@
     terrainGeo = terrainGeo.toNonIndexed();
     terrainGeo.computeVertexNormals();
 
-    const SAND = new THREE.Color(0xc0703f), RUST = new THREE.Color(0x9a4424), ROCK = new THREE.Color(0x6e4636);
+    const TC = LEVEL.terrain.colors;
+    const SAND = new THREE.Color(TC.low), RUST = new THREE.Color(TC.high), ROCK = new THREE.Color(TC.steep);
     const colors = new Float32Array(terrainGeo.attributes.position.count * 3);
     const pos = terrainGeo.attributes.position, nrm = terrainGeo.attributes.normal;
     const c = new THREE.Color();
     for (let i = 0; i < pos.count; i += 3) {
       const hAvg = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3;
       const flatness = nrm.getY(i); // 1 = flat ground, lower = steeper
-      c.copy(SAND).lerp(RUST, smoothstep(hAvg, -8, 12));
+      c.copy(SAND).lerp(RUST, smoothstep(hAvg, TC.lowAt, TC.highAt));
       c.lerp(ROCK, Math.min(1, Math.max(0, (0.9 - flatness) * 4)));
       let shade = 0.85 + rand() * 0.25;
       if (rand() < 0.08) shade *= 0.7; // occasional dark speckle
@@ -351,7 +357,8 @@
     // 4. Scenery: boulders, pebbles, rock stacks ("hoodoos") and distant mesas.
     //    Rocks are icosahedrons with their corners randomly pushed in/out.
     // ---------------------------------------------------------------------
-    const ROCK_COLORS = [0x8b3a1e, 0xa0522d, 0x7a3b22, 0x5e2c1a, 0x6b4a3a, 0xb5653a];
+    const SCATTER = LEVEL.scatter;
+    const ROCK_COLORS = SCATTER.rockColors;
     const rockColor = () => ROCK_COLORS[Math.floor(rand() * ROCK_COLORS.length)];
 
     function makeRockGeometry(detail, squash) {
@@ -400,16 +407,16 @@
     }
 
     // Boulders: mostly small, a few big (rand() cubed skews toward small).
-    for (let i = 0; i < 220; i++) {
-      const [x, z] = ringSpot(6, 165);
+    for (let i = 0; i < SCATTER.boulders.count; i++) {
+      const [x, z] = ringSpot(...SCATTER.boulders.ring);
       const s = 0.5 + rand() ** 3 * 3.5;
-      if (Math.hypot(x, z) < 10 + s * 6) continue; // keep big rocks away from spawn so the view opens up
+      if (Math.hypot(x - LEVEL.spawn.x, z - LEVEL.spawn.z) < 10 + s * 6) continue; // keep big rocks away from spawn so the view opens up
       addRock(boulderGeos[i % boulderGeos.length], x, heightAt(x, z) + s * 0.25, z, s, rockColor());
     }
 
     // Hoodoos: stacked rocks with a wide flat cap — landmarks to fly around.
-    for (let i = 0; i < 30; i++) {
-      const [x, z] = ringSpot(18, 150);
+    for (let i = 0; i < SCATTER.hoodoos.count; i++) {
+      const [x, z] = ringSpot(...SCATTER.hoodoos.ring);
       let y = heightAt(x, z) - 0.5;
       const base = 1.6 + rand() * 1.6;
       const segments = 3 + Math.floor(rand() * 5);
@@ -425,7 +432,7 @@
     }
 
     // Pebbles: thousands of tiny rocks drawn in ONE draw call with InstancedMesh.
-    const PEBBLES = 4000;
+    const PEBBLES = SCATTER.pebbles.count;
     const pebbles = new THREE.InstancedMesh(
       makeRockGeometry(0, 0.6),
       new THREE.MeshStandardMaterial({ flatShading: true, roughness: 1 }),
@@ -434,7 +441,7 @@
     const mtx = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
     const pv = new THREE.Vector3(), sv = new THREE.Vector3();
     for (let i = 0; i < PEBBLES; i++) {
-      const [x, z] = ringSpot(1, 150);
+      const [x, z] = ringSpot(...SCATTER.pebbles.ring);
       const s = 0.06 + rand() ** 2 * 0.3;
       pv.set(x, heightAt(x, z) + s * 0.2, z);
       q.setFromEuler(e.set(rand() * 6, rand() * 6, rand() * 6));
@@ -446,9 +453,10 @@
     scene.add(pebbles);
 
     // Mesas: flat-topped 8-sided towers far out, silhouetted against the sky.
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2 + rand() * 0.3;
-      const r = 200 + rand() * 80;
+    const MESAS = SCATTER.mesas;
+    for (let i = 0; i < MESAS.count; i++) {
+      const a = (i / MESAS.count) * Math.PI * 2 + rand() * 0.3;      // evenly round the ring, a little uneven
+      const r = MESAS.ring[0] + rand() * (MESAS.ring[1] - MESAS.ring[0]);
       const x = Math.cos(a) * r, z = Math.sin(a) * r;
       const baseY = heightAt(x, z) - 3;
       const mat = new THREE.MeshStandardMaterial({ color: rand() < 0.5 ? 0x6a2e1c : 0x7d3a22, flatShading: true, roughness: 1 });
@@ -2486,7 +2494,7 @@
     }
 
     const player = {
-      pos: new THREE.Vector3(0, heightAt(0, 0), 0),
+      pos: new THREE.Vector3(LEVEL.spawn.x, heightAt(LEVEL.spawn.x, LEVEL.spawn.z), LEVEL.spawn.z),
       vel: new THREE.Vector3(),
       mode: "ground", // "ground" | "air" (jumping/falling) | "fly" (hovering)
     };
@@ -2608,8 +2616,8 @@
     const FOV_BOOST = 92;       // …widens with speed during boost, for a rush of speed
     let boosting = false;
 
-    const WORLD_RADIUS = 165;   // invisible wall, well inside the rim and mesas
-    const CEILING = 120;
+    const WORLD_RADIUS = LEVEL.bounds.radius; // invisible wall, well inside the rim and mesas
+    const CEILING = LEVEL.bounds.ceiling;
 
     const forward = new THREE.Vector3();
     const right = new THREE.Vector3();
