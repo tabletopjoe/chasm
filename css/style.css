@@ -1,0 +1,88 @@
+html, body { margin: 0; height: 100%; overflow: hidden; background: #1a1a1a; font-family: system-ui, sans-serif; }
+canvas { display: block; }
+#overlay {
+  position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+  background: rgba(20, 8, 4, 0.55); color: #f3e2d4; cursor: pointer; text-align: center; line-height: 1.7;
+}
+#overlay.hidden { display: none; }
+#hud { position: fixed; left: 38px; bottom: 46px; color: #f3e2d4; font-size: 12px; opacity: 0.85; pointer-events: none; text-shadow: 0 1px 2px #000; }
+
+/* ---- Gauges, bottom left: the crystal energy bar standing upright in
+   the corner, the health bar lying along the bottom beside it. ---- */
+#gauges { position: fixed; left: 12px; bottom: 12px; display: flex; align-items: flex-end; gap: 10px; pointer-events: none; z-index: 5; }
+#gauges .label { font: 600 10px/1 system-ui, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(255, 255, 255, 0.7); text-shadow: 0 1px 2px #000; }
+#gauges .col { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+#gauges .row { display: flex; flex-direction: column; gap: 5px; }
+.gauge {
+  position: relative; overflow: hidden; border-radius: 6px;
+  background: rgba(24, 10, 16, 0.55); border: 1px solid rgba(255, 255, 255, 0.3); backdrop-filter: blur(4px);
+}
+.gauge i { position: absolute; display: block; }
+#health-bar { width: 200px; height: 12px; }
+#health-bar i { left: 0; top: 0; bottom: 0; width: 100%; background: linear-gradient(90deg, #8e0c28, #e0244a); }
+#crystal-bar { width: 14px; height: 120px; }
+#crystal-bar i {
+  left: 0; right: 0; bottom: 0; height: 100%;
+  background: linear-gradient(0deg, #e8476a, #ffb8cc 70%, #fff); box-shadow: 0 0 10px rgba(255, 184, 204, 0.8);
+}
+#crystal-bar.spent { border-color: rgba(255, 120, 150, 0.9); } /* flashes when there isn't enough to use */
+#crosshair {
+  position: fixed; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px;
+  border-radius: 50%; background: rgba(255, 240, 220, 0.8); pointer-events: none;
+}
+#overlay { z-index: 10; }
+
+/* ---- Menu icons: translucent white, stacked in the top-left corner. ---- */
+#icons { position: fixed; left: 12px; top: 12px; display: flex; flex-direction: column; gap: 10px; z-index: 20; }
+#icons button {
+  position: relative; width: 40px; height: 40px; padding: 8px; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.7);
+  backdrop-filter: blur(4px); transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+#icons button:hover { background: rgba(255, 255, 255, 0.18); color: #fff; border-color: rgba(255, 255, 255, 0.7); }
+#icons button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.85); color: #3a0d18; border-color: #fff; }
+#icons svg { width: 100%; height: 100%; display: block; }
+#icons .num {
+  position: absolute; right: -5px; bottom: -5px; padding: 2px 4px; border-radius: 6px;
+  font: bold 10px/1 system-ui, sans-serif; background: rgba(0, 0, 0, 0.6); color: #fff;
+}
+
+/* ---- Side panels: slide out from the left, beside the icons. The panel
+   itself is see-through; each section is its own frosted-glass card, so
+   the character preview can be a "window" onto the 3D canvas. ---- */
+.panel {
+  position: fixed; left: 64px; top: 12px; bottom: 12px; width: 300px; z-index: 15;
+  display: flex; flex-direction: column; gap: 10px; overflow-y: auto;
+  color: #f6e9ee; font-size: 13px; line-height: 1.45;
+  transform: translateX(calc(-100% - 80px)); opacity: 0; pointer-events: none;
+  transition: transform 0.25s ease, opacity 0.25s ease;
+}
+.panel.open { transform: none; opacity: 1; pointer-events: auto; }
+.panel header, .panel section {
+  background: rgba(24, 10, 16, 0.62); border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px; padding: 12px 14px; backdrop-filter: blur(8px);
+}
+.panel h2 { margin: 0; font-size: 15px; letter-spacing: 0.08em; text-transform: uppercase; }
+.panel header p { margin: 4px 0 0; color: rgba(255, 255, 255, 0.55); font-size: 12px; }
+.panel h3 { margin: 0 0 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(255, 255, 255, 0.6); }
+.panel p { margin: 0; }
+.panel label.row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 6px 0; }
+.panel label.row span { white-space: nowrap; }
+.panel input[type="range"] { width: 110px; accent-color: #e0244a; vertical-align: middle; }
+.panel input[type="checkbox"] { accent-color: #e0244a; width: 16px; height: 16px; }
+.panel output { display: inline-block; width: 34px; text-align: right; color: rgba(255, 255, 255, 0.7); }
+.panel button.big {
+  width: 100%; padding: 9px; border-radius: 8px; cursor: pointer; font-weight: 600; color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.4); background: rgba(224, 36, 74, 0.55);
+}
+.panel button.big:hover { background: rgba(224, 36, 74, 0.8); }
+.panel .soon { color: rgba(255, 255, 255, 0.45); font-style: italic; }
+.panel dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0; }
+.panel dt { color: rgba(255, 255, 255, 0.6); }
+.panel dd { margin: 0; }
+#preview { flex-shrink: 0; height: 280px; position: relative; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 10px; cursor: grab; touch-action: none; user-select: none; }
+#preview.dragging { cursor: grabbing; }
+#preview span { position: absolute; left: 10px; bottom: 8px; font-size: 11px; color: rgba(255, 255, 255, 0.75); text-shadow: 0 1px 2px #000; }
+.swatches { display: flex; gap: 6px; margin-top: 8px; }
+.swatches i { flex: 1; height: 22px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.25); }

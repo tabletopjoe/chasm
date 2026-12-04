@@ -1,0 +1,93 @@
+// =====================================================================
+// chasmRun — start-up and the game loop.
+//
+// This file is the conductor: it decides what gets built, in what order,
+// and the order things update in each frame. Modules don't call each
+// other's per-frame updates; they all get called from frame() below, so
+// the whole frame can be read top to bottom here. See ARCHITECTURE.md.
+// =====================================================================
+import * as THREE from "three";
+import { renderer, scene, camera, time } from "./core/engine.js";
+import { look } from "./core/input.js";
+import { settings } from "./core/settings.js";
+import { world, loadLevel } from "./world/world.js";
+import { updateDestruction } from "./world/destruction.js";
+import { applyFxLight } from "./fx/light.js";
+import { updateParticles } from "./fx/particles.js";
+import { character, buildCharacter } from "./player/body.js";
+import { animateCharacter, pose } from "./player/animate.js";
+import { player, spawnPlayer, updateMovement } from "./player/movement.js";
+import { placeCharacter, updateCamera, boostFraction } from "./player/camera.js";
+import { updateStats } from "./player/stats.js";
+import { initControls } from "./player/controls.js";
+import * as combat from "./combat/combat.js";
+import { buildSword, addSwordGlow } from "./combat/sword.js";
+import { makeOrb, updateExplosions } from "./combat/orb.js";
+import { initPanels, togglePanel } from "./ui/panels.js";
+import { initPreview, renderPreview } from "./ui/preview.js";
+import { updateHud, updateGauges } from "./ui/hud.js";
+
+// ---- Build the world and the player. ----
+loadLevel("desert");
+buildCharacter(world.envMap, buildSword);
+addSwordGlow();
+scene.add(character.mesh);
+spawnPlayer();
+
+// ---- Wire up input. Menus first, so an open menu gets keys before the game. ----
+initPanels();
+initPreview();
+initControls();
+
+// ---- The frame. ----
+const clock = new THREE.Clock();
+function frame() {
+  requestAnimationFrame(frame);
+  const dt = Math.min(clock.getDelta(), 0.05); // clamp so a tab switch doesn't teleport you
+  time.elapsed += dt;
+
+  // Move, then pose her where she ended up.
+  updateMovement(dt);
+  const boostFrac = boostFraction();
+  placeCharacter();
+  combat.updateAttacks(dt);
+  updateStats(dt);
+  combat.updateSword(dt);
+  const { sweeping } = animateCharacter(dt, boostFrac);
+
+  // Abilities and the world reacting to them (need her final pose).
+  combat.updateAbilities(dt, sweeping, character.mesh.visible);
+  updateDestruction(dt);
+  updateExplosions(dt);
+  updateParticles(dt);
+  applyFxLight();
+
+  // Camera, sun, HUD, draw.
+  updateCamera(dt, boostFrac);
+  const p = player.pos;
+  world.sun.position.copy(p).addScaledVector(world.sunDir, 150);
+  world.sun.target.position.copy(p);
+  updateGauges();
+  updateHud();
+  renderer.render(scene, camera);
+  renderPreview(dt);
+}
+
+// Compile every shader up front — the effects too, briefly made visible
+// (plus a sample orb) — so nothing stalls the first time it appears.
+(function prewarmShaders() {
+  const hidden = [];
+  scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
+  const sampleOrb = makeOrb();
+  renderer.compile(scene, camera);
+  scene.remove(sampleOrb);
+  for (const o of hidden) o.visible = false;
+})();
+frame();
+
+// Debug handle: poke at the game from the browser console, e.g. chasm.pose or chasm.player.pos
+window.chasm = {
+  togglePanel, settings, player, pose, camera, scene, renderer, world,
+  get joints() { return character.joints; }, get rig() { return character.rig; }, get playerMesh() { return character.mesh; },
+  setView: (y, p) => { look.yaw = y; look.pitch = p; },
+};

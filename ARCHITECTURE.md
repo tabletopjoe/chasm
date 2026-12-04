@@ -1,0 +1,102 @@
+# chasmRun architecture
+
+Plain ES modules, loaded straight by the browser: no build step, no npm.
+Three.js comes from a CDN through the import map in `index.html`. Serve the
+folder over HTTP to run it (`python -m http.server`); `file://` won't load
+modules.
+
+## Layout
+
+```
+index.html            markup only: HUD, menus, import map, <script src="js/main.js">
+css/style.css         all styling
+js/main.js            start-up and the game loop: the one place that decides order
+js/core/              engine-level, game-agnostic
+  engine.js           renderer, scene, camera, game time
+  input.js            held keys, mouse look, pointer lock, key-handler chain
+  events.js           event bus (on / emit)
+  settings.js         saved player settings
+  math.js             seeded RNG, noise, easing
+js/data/              content as plain data: no Three.js objects, no logic
+  levels.js           level definitions
+js/world/             the place she's in
+  world.js            `world` state + loadLevel(id)
+  sky.js terrain.js scenery.js   builders a level is made from
+  destruction.js      how rocks break (cut, shatter, debris physics)
+js/fx/                shared visual effects: particles, the effects light
+js/player/            her
+  config.js           size constants
+  body.js             builds the model and rig → `character`
+  animate.js          posing each frame
+  movement.js         `player` state, walking / flying / collision
+  camera.js           follow camera
+  stats.js            health, crystal energy
+  controls.js         what keys and buttons do in play
+js/combat/            her abilities
+  combat.js           front door: actions in, state out, rules between abilities
+  combo.js slashes.js trails.js hits.js   the sword attacks (slashes.js = data)
+  sword.js            sword model, grips, glow
+  beam.js orb.js aim.js   energy casts
+js/ui/                DOM screens: panels (menus + overlay), preview, hud
+```
+
+## Rules (keep these and the structure keeps holding)
+
+1. **Layers only import downward.** `core` imports nothing from the game.
+   `data` imports nothing. `fx` → core. `world` → core, data, fx. `player`
+   and `combat` → core, world, fx, and each other only where they meet:
+   combat reads her `character`, `stats` and `config`; posing
+   (`player/animate.js`) reads combat state; controls call `combat.js`.
+   Within combat, ability modules (combo, beam, orb) don't import each
+   other; `combat.js` holds the rules between them. `ui` can read anything,
+   but nothing outside `ui` imports it except `main.js`.
+2. **`main.js` owns the frame.** Modules export `update…(dt)` functions;
+   only `main.js` calls them, in the order written in `frame()`. A module
+   never calls another module's per-frame update.
+3. **Top-level module code only declares.** Anything that depends on a
+   level or on another module being ready happens in an `init…()` /
+   `build…()` / `load…()` function that `main.js` calls. (Permanent effect
+   meshes like the beam and trails may be created at import: they don't
+   depend on a level.)
+4. **Shared state is an exported object, mutated in place:** `world`,
+   `player`, `character`, `combo`, `beam`, `look`, `stats`, `ui`. Read
+   it as `world.heightAt(...)`; never copy a field into a local at module
+   top level, or level changes won't reach you.
+5. **Content is data.** Levels, slashes and, later, quests, dialogue and
+   enemies are described in `js/data/` (or a `*-data`-style module like
+   `slashes.js`) and interpreted by code. Adding content should mean adding
+   data, not editing systems.
+6. **Cross-system reactions go through `events.js`.** When one system has
+   to react to another it doesn't otherwise depend on (story reacting to a
+   rock breaking, a sound when a level loads), `emit` and `on`. Event names
+   are `topic:what`; list new ones in the header of `events.js`.
+7. **Level content lives under `world.root`.** Anything belonging to a
+   level (terrain, rocks, debris) is added there, so unloading a level means
+   removing one group. The player and effects live in the scene directly.
+8. **Seeded randomness stays in order.** Scenery and armour use seeded
+   sequences; inserting a `rand()` / `armor()` call shifts everything after
+   it. Use a separate `mulberry32(seed)` for new things.
+
+## Where the story-game systems will go
+
+Not built yet; this is where each belongs so they slot in without
+reshaping what's here:
+
+| System | Home | Notes |
+|---|---|---|
+| Game states (title, playing, paused, dialogue, cutscene) | `core/state.js` + `main.js` | `frame()` picks which updates run per state; input gating via `input.enabled` |
+| Level switching / transitions | `world/world.js` | `loadLevel` exists; needs unload (dispose GPU resources, clear debris) and respawn |
+| Story flags, quests | `story/` + `data/quests.js` | flags in one saved object; quests listen to events |
+| Dialogue | `data/dialogue/` + `ui/dialogue.js` | data-driven lines and choices; sets flags |
+| NPCs, enemies | `actors/` + `data/actors.js` | share an actor update interface; enemies get health and hit reactions |
+| Save / load | `core/save.js` | serialises flags, player state, level id (settings already save) |
+| Audio | `core/audio.js` | triggered from events |
+| Assets (models, textures) | `assets/` + a loader in `core/` | when procedural art isn't enough |
+
+## The frame, in order (see `main.js`)
+
+1. move the player → place her mesh
+2. advance the combo, stats, sword glow
+3. pose her (`animateCharacter`)
+4. abilities (trails, beam, orbs, slash hits), then destruction, explosions, particles, effects light
+5. camera, sun, HUD, render, character preview

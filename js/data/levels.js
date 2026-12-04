@@ -11,10 +11,13 @@
 // toward the camera (she starts facing -z), y up. Distances in rings are
 // measured from the world's centre (0, 0).
 //
+// To add a level: add an entry here, then load it with loadLevel("id")
+// (world/world.js).
+//
 // Scatter is random but repeatable: everything comes from the level's
 // `seed`, so a level looks the same every time it loads.
 // =====================================================================
-const LEVELS = {
+export const LEVELS = {
   desert: {
     name: "Red desert",
     description: "The test ground: rolling rust dunes under a low sunset, boulders and rock stacks to fly round, a ring of mesas at the edge.",
