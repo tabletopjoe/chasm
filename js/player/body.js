@@ -492,6 +492,76 @@ export function buildCharacter(envMap, equip) {
     wrist.add(thumb);
   }
 
+  // ---- Feet ----
+  // A foot is lofted from cross-sections, heel to toe: each one a rounded
+  // shape with a flat-ish bottom (the sole) and an arched top, narrower at
+  // the top than at the sole. FOOT.sections: [t (0 heel … 1 toe tip),
+  // width, height]: a rounded heel, the top rising at the ankle to meet the
+  // greave, a long low instep, the widest point across the ball, then
+  // tapering to an almond toe. Toward the toes it shifts a little to the
+  // inside (the big-toe side is straighter), the inner sole is lifted into
+  // an arch, and the tip springs up slightly off the ground. Knee space:
+  // the sole is at FOOT.soleY (just above the ground), heel at +z.
+  const FOOT = {
+    soleY: -0.481, heelZ: 0.052, len: 0.222, sole: 0.007,
+    sections: [
+      [0, 0.022, 0.02], [0.025, 0.034, 0.034], [0.07, 0.043, 0.047], [0.14, 0.047, 0.055], [0.24, 0.049, 0.056],
+      [0.36, 0.051, 0.044], [0.5, 0.056, 0.034], [0.64, 0.062, 0.026], [0.76, 0.061, 0.021],
+      [0.86, 0.056, 0.017], [0.93, 0.047, 0.013], [0.975, 0.034, 0.01], [1, 0.02, 0.007],
+    ],
+    ring: 14,          // points around each section
+    inset: 0.006,      // how far the toes shift to the inner side
+    arch: 0.006,       // lift of the inner sole under the arch
+    spring: 0.005,     // toe tip lifted off the ground
+  };
+  const footRand = mulberry32(4245); // its own facet jitter (see the note below the legs)
+  // side `s`: -1 left, 1 right (her inner side is -s·x). `only`: a sole
+  // slice this thick instead of the whole foot; `grow`: widen the outline.
+  function footGeometry(s, only = 0, grow = 1) {
+    const { sections, ring: K } = FOOT, pos = [], idx = [];
+    for (const [t, w0, h0] of sections) {
+      const w = w0 * grow, h = only || h0;
+      const z = FOOT.heelZ - t * FOOT.len;
+      const cx = -s * FOOT.inset * smoothstep(t, 0.35, 0.9);
+      const spring = FOOT.spring * smoothstep(t, 0.82, 1);
+      const base = FOOT.soleY + (only ? 0 : FOOT.sole * 0.6) + spring; // the boot sits on its sole
+      for (let j = 0; j < K; j++) {
+        const a = (j / K) * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a);
+        // Rounded-rectangle outline (superellipse); the bottom flatter than the top.
+        const n = sn >= 0 ? 2.6 : 6;
+        const ux = Math.sign(c) * Math.pow(Math.abs(c), 2 / n), uy = Math.sign(sn) * Math.pow(Math.abs(sn), 2 / n);
+        const yN = (uy + 1) / 2;                                   // 0 at the sole … 1 at the top
+        let x = cx + ux * (w / 2) * (1 - 0.28 * yN * yN);          // narrower over the top
+        let y = base + yN * h;
+        // The arch: the inner half of the sole lifts mid-foot.
+        if (!only && yN < 0.3 && -s * ux > 0) y += FOOT.arch * (1 - yN / 0.3) * -s * ux * smoothstep(t, 0.18, 0.36) * (1 - smoothstep(t, 0.5, 0.66));
+        pos.push(x, y, z);
+      }
+    }
+    const S = sections.length;
+    for (let i = 0; i < S - 1; i++) {
+      for (let j = 0; j < K; j++) {
+        const a = i * K + j, b = i * K + ((j + 1) % K), c = a + K, d = b + K;
+        idx.push(a, c, b, b, c, d);
+      }
+    }
+    // Close the heel and the toe tip with a fan around each end's centre.
+    for (const [i, flip] of [[0, false], [S - 1, true]]) { // (wound to face out: +z at the heel, -z at the toe)
+      let x = 0, y = 0, z = 0;
+      for (let j = 0; j < K; j++) { x += pos[(i * K + j) * 3]; y += pos[(i * K + j) * 3 + 1]; z += pos[(i * K + j) * 3 + 2]; }
+      const centre = pos.length / 3;
+      pos.push(x / K, y / K, z / K);
+      for (let j = 0; j < K; j++) {
+        const a = i * K + j, b = i * K + ((j + 1) % K);
+        idx.push(...(flip ? [centre, b, a] : [centre, a, b]));
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
+    return only ? (g.computeVertexNormals(), g) : crystalize(g, 0.035, footRand);
+  }
+
   // Legs: long, with shaped thighs and calves.
   for (const [side, s] of [["L", -1], ["R", 1]]) {
     const hip = joints["hip" + side] = pivot(rig, s * 0.092, -0.02, 0);
@@ -508,9 +578,14 @@ export function buildCharacter(envMap, equip) {
     crystalCluster(knee, 0, 0.01, -0.055, [0, 1, -0.4], 3, 0.03, 0.3);                               // knee crystals
     crystalCluster(knee, s * 0.04, -0.14, -0.01, [s * 0.3, 1, 0], 2, 0.025, 0.25, 0.18);             // shin fins
     knee.add(shapedLimb(0.43, [0.043, 0.05, 0.054, 0.05, 0.042, 0.034, 0.028, 0.025], armor(), true));                  // greave (calf curve)
-    knee.add(part(crystalize(new THREE.BoxGeometry(0.068, 0.062, 0.155), 0.1), armor(), 0, -0.45, -0.035)); // sabaton (armored boot)
-    const toe = part(shard(0.03, 0.025, 0.06), armor(), 0, -0.455, -0.12);                           // pointed toe cap
-    knee.add(toe);
+    // Foot: a sculpted armored boot (see footGeometry) on a thin dark sole,
+    // with a small crystal lying along the instep.
+    knee.add(part(footGeometry(s, 0, 1), armor()));
+    knee.add(part(footGeometry(s, FOOT.sole, 1.03), MAT.suit));
+    const instep = part(shard(0.011, 0.007, 0.032), armor(), -s * 0.002, FOOT.soleY + 0.05, -0.045);
+    instep.rotation.x = -0.45;                                                                      // follows the slope of the instep
+    knee.add(instep);
+    for (let i = 0; i < 8; i++) armorRand(); // the old box boot + toe cap used 16 draws: keep every later shade (the sword's) the same
   }
 
   equip?.({ joints, part, shard, armor, pivot, MAT, envMap });
