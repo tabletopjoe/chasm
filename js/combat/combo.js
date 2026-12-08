@@ -7,7 +7,10 @@
 // next one. Any later and it starts over; after slash 4 it always starts
 // over. Keys 1–4 play one particular slash.
 // Holding Q as a slash starts makes it an energy slash (costs crystal
-// energy, plays slower and heavier, throws a cutting wave).
+// energy, plays slower and heavier, throws a cutting wave). A charged
+// wave is an energy slash fed by an orb she was gathering (see
+// combat.js): `charge` 0..1 = how full the orb was; its trail grows with
+// it (trails.js) and as the sweep ends it sends out a ripple (wave.js).
 //
 // Whether her hands are free to start a slash (not firing the beam or
 // holding an orb) is checked by combat.js before calling in here.
@@ -29,12 +32,13 @@ export const ENERGY_SLASH_SPEED = 0.85; // energy slashes (swing, held finish an
 // combo stays open for `window` seconds, and a click then carries on to
 // `next`; set: the grip's slashes; energy: this is an energy slash;
 // slashId: the cut id of this slash (see destruction.nextCutId);
-// mouseHeld: left button down (holds a tornado). The posing code writes
+// mouseHeld: left button down (holds a tornado); charge: a charged
+// wave's strength, 0..1 (0 for every other slash); wave: this is one. The posing code writes
 // dir / edge (where the blade points and its edge faces, rig space) and
 // reach (this slash's reach) each frame.
 export const combo = {
   step: -1, t: 0, queued: -1, next: 0, window: 0, energy: false, set: SLASH_SETS[0],
-  tornado: false, tornadoDone: false, releasing: false, spinExtra: 0, slashId: -1, mouseHeld: false,
+  tornado: false, tornadoDone: false, releasing: false, spinExtra: 0, slashId: -1, mouseHeld: false, charge: 0, wave: false,
   dir: new THREE.Vector3(), edge: new THREE.Vector3(), reach: SLASH_REACH,
 };
 export const slashing = () => combo.step >= 0;
@@ -49,6 +53,8 @@ export function triggerSlash(i) {
   if (combo.step < 0) startSlash(i);
   else combo.queued = i;
 }
+// Slash i as a charged wave: its energy is already paid (by the orb).
+export function chargedSlash(i, charge) { startSlash(i, charge); }
 // A new grip starts a fresh combo.
 export function switchGrip(count) {
   sword.grip = (sword.grip + 1) % count;
@@ -82,18 +88,19 @@ function updateTornado(dt, cur) {
     else { combo.energy = false; currentTrail().energy = false; energyShort(); }
   }
 }
-function startSlash(i) {
+function startSlash(i, charge = -1) {
   combo.step = i; combo.t = 0; combo.queued = -1;
   combo.tornado = false; combo.tornadoDone = false; combo.releasing = false; combo.spinExtra = 0;
   combo.set = SLASH_SETS[sword.grip];
   // Energy slash: Q held as the slash starts, and enough crystal energy.
-  combo.energy = false;
-  if (keys.has("KeyQ")) {
+  combo.energy = false; combo.charge = 0; combo.wave = charge >= 0;
+  if (combo.wave) { combo.energy = true; combo.charge = charge; }
+  else if (keys.has("KeyQ")) {
     if (stats.energy >= ENERGY_SLASH_COST) { spendEnergy(ENERGY_SLASH_COST); combo.energy = true; }
     else energyShort();
   }
   combo.slashId = nextCutId(); // each thing is cut at most once per slash
-  startTrail(combo.energy, combo.slashId);
+  startTrail(combo.energy, combo.slashId, combo.charge);
 }
 export function updateCombo(dt) {
   if (combo.step < 0) { combo.window = Math.max(0, combo.window - dt); return; }

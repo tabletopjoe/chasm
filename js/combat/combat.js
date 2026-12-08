@@ -6,12 +6,13 @@
 // module (combo, beam, orb) stays ignorant of the others.
 // =====================================================================
 import { keys } from "../core/input.js";
-import { stats } from "../player/stats.js";
-import { combo, attackClick, triggerSlash, switchGrip, updateCombo, slashing } from "./combo.js";
+import { stats, spendEnergy } from "../player/stats.js";
+import { combo, attackClick, triggerSlash, chargedSlash, switchGrip, updateCombo, slashing, ENERGY_SLASH_COST } from "./combo.js";
 import { beam, beamCanFire, updateBeam } from "./beam.js";
-import { orbCast, orbBusy, startOrbCharge, releaseOrb, updateOrbs } from "./orb.js";
+import { orbCast, orbBusy, startOrbCharge, releaseOrb, absorbOrb, updateOrbs } from "./orb.js";
 import { GRIPS, updateSwordGlow } from "./sword.js";
 import { updateTrails } from "./trails.js";
+import { armWave, updateWaves } from "./wave.js";
 import { slashHits } from "./hits.js";
 
 const handsBusy = () => beam.active || orbBusy(); // casting: no slashing
@@ -19,7 +20,18 @@ const handsBusy = () => beam.active || orbBusy(); // casting: no slashing
 // ---- Actions (called by player/controls.js) ----
 export function attackPress() { combo.mouseHeld = true; if (!handsBusy()) attackClick(); }
 export function attackRelease() { combo.mouseHeld = false; } // (ends a tornado slash)
-export function slashKey(i) { if (!handsBusy()) triggerSlash(i); }
+// 1-4: that slash; while gathering an orb, the orb goes into the sword:
+// the slash plays charged and sends out a ripple (wave.js) as its sweep
+// ends. Never cheaper than a plain energy slash: a tiny orb is topped up
+// from the bar.
+export function slashKey(i) {
+  if (orbCast.charging) {
+    const { energy, fill } = absorbOrb();
+    spendEnergy(Math.max(0, ENERGY_SLASH_COST - energy));
+    chargedSlash(i, fill);
+    armWave(fill);
+  } else if (!handsBusy()) triggerSlash(i);
+}
 export function nextGrip() { switchGrip(GRIPS.length); }
 // Right mouse: the beam, or with Q held, charge an orb.
 export function castPress(withQ) {
@@ -46,5 +58,6 @@ export function updateAbilities(dt, sweeping, trailsOn) {
   updateTrails(dt, sweeping && trailsOn, combo.reach);
   updateBeam(dt, slashing(), orbBusy());
   updateOrbs(dt);
+  updateWaves(dt, sweeping);
   slashHits(sweeping);
 }

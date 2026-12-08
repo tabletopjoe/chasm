@@ -37,6 +37,7 @@ js/combat/            her abilities
   combo.js slashes.js trails.js hits.js   the sword attacks (slashes.js = data)
   sword.js            sword model, grips, glow
   beam.js orb.js aim.js   energy casts
+  wave.js             charged wave: the ripple a charged slash sends out (draws with trails.js)
 js/ui/                DOM screens: panels (menus + overlay), preview, hud
 ```
 

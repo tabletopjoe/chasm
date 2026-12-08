@@ -6,7 +6,9 @@
 // while it's held, more flows in from the bar (ORB_CHARGE_RATE) until the
 // orb holds ORB_MAX (70%), where it stops — she can hold a full orb as
 // long as she likes (the bar doesn't refill while she holds it).
-// Releasing right-click flings it along the crosshair. So a tap throws a
+// Releasing right-click flings it along the crosshair. Or, pressing a
+// slash key (1-4) while gathering pours the orb into her sword instead:
+// no throw, a charged energy wave (absorbOrb, used by combat.js). So a tap throws a
 // small orb, a long hold a big one: its volume goes with its energy
 // (radius ∝ cube root), sized so a half-bar orb is a large yoga ball next
 // to her (she's ~1.45 world units tall).
@@ -83,6 +85,17 @@ export function releaseOrb() {
   palmsFocus(orbFrom, orbAim, orbRadius(orbCast.charge) * 1.1);
   orbs.push({ group: orbCast.group, vel: orbAim.clone().multiplyScalar(ORB_SPEED), age: 0, fade: 1, charge: orbCast.charge });
   Object.assign(orbCast, { charging: false, after: ORB_HOLD, group: null });
+}
+// A slash key while gathering: the orb isn't thrown, its energy goes into
+// the sword (combat.js turns it into a charged wave). Returns the energy
+// it held and how full it was (0 = least charge, 1 = full), or null.
+export function absorbOrb() {
+  if (!orbCast.charging) return null;
+  const { charge, group } = orbCast;
+  emitEmbers(group.position.clone(), 18, 2.5, orbRadius(charge) * 0.6); // it bursts into sparks as it goes
+  scene.remove(group);
+  Object.assign(orbCast, { charging: false, after: 0, group: null });
+  return { energy: charge, fill: Math.max(0, Math.min(1, (charge - ORB_MIN) / (ORB_MAX - ORB_MIN))) };
 }
 export function updateOrbs(dt) {
   orbCast.after = Math.max(0, orbCast.after - dt);
