@@ -55,7 +55,10 @@ export function buildCharacter(envMap, equip) {
     flatShading: true,        // hard facet edges
   }));
   const armorRand = mulberry32(7); // its own seed, so armor shades don't shift if scenery changes
-  const armor = () => armorMats[Math.floor(armorRand() * armorMats.length)];
+  const armor = (rnd = armorRand) => armorMats[Math.floor(rnd() * armorMats.length)];
+  // Crystals added after the rest of her armor draw from their own
+  // sequence, so adding them doesn't shift any earlier piece's shade.
+  const accentRand = mulberry32(71);
 
   const MAT = {
     suit:  new THREE.MeshStandardMaterial({ color: 0x221c26, roughness: 0.65, flatShading: true }), // dark plum-black bodysuit
@@ -89,21 +92,42 @@ export function buildCharacter(envMap, equip) {
     return geo;
   }
   // A crystal shard: a stretched octahedron (two pyramids base to base).
-  const shard = (w, h, d) => crystalize(new THREE.OctahedronGeometry(1, 0).scale(w, h, d), 0.25);
+  const shard = (w, h, d, rnd = armorRand) => crystalize(new THREE.OctahedronGeometry(1, 0).scale(w, h, d), 0.25, rnd);
 
   // A crystal cluster: several shards growing out of one spot, fanned around
   // a direction `dir`. The first shard points straight out and is longest;
-  // the rest tilt away by up to `spread` radians at random spins.
+  // the rest tilt away by up to `spread` radians at random spins. `rnd`:
+  // which random sequence it draws its shapes and shades from.
   const UP = new THREE.Vector3(0, 1, 0);
-  function crystalCluster(parent, x, y, z, dir, count, len, spread = 0.55, thick = 0.22) {
+  // A ring of shoulder-style crystals all the way round a joint, swept
+  // along the limb (each points up or down it, tilted a little outward).
+  // Sizes range from small to long (skewed toward small). `fold`: which
+  // side the joint bends toward (z, -1 front / +1 back); crystals there
+  // stay short so they don't stab through the limb when it bends. `along`:
+  // which way most point (1 up the limb, -1 down it; every third goes the
+  // other way). `inner` (0 … 1) shortens the ones on the inner side (toward
+  // her middle), where they'd clip the other leg or her side. `s` mirrors
+  // left/right.
+  function jointRing(parent, s, { y, r, count, len: [lo, hi], fold, tilt = 0.35, along = 1, inner = 1 }) {
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + (accentRand() - 0.5) * 0.4;   // round the joint, a little uneven
+      const ox = Math.sin(a), oz = Math.cos(a);                           // outward direction at this spot
+      const inFold = Math.max(0, oz * fold);                              // 1 = right in the crook
+      const len = (lo + accentRand() ** 2 * (hi - lo)) * (1 - 0.65 * inFold) * (1 - (1 - inner) * Math.max(0, -ox));
+      const up = i % 3 !== 0 ? along : -along;                            // most point one way along the limb, some the other
+      const yy = y + (accentRand() - 0.5) * 0.03 + up * 0.008;
+      crystalCluster(parent, s * ox * r, yy, oz * r, [s * ox * tilt, up, oz * tilt], 1 + Math.floor(accentRand() * 2), len, 0.3, 0.46, accentRand);
+    }
+  }
+  function crystalCluster(parent, x, y, z, dir, count, len, spread = 0.55, thick = 0.22, rnd = armorRand) {
     const root = pivot(parent, x, y, z);
     root.quaternion.setFromUnitVectors(UP, new THREE.Vector3(...dir).normalize());
     for (let i = 0; i < count; i++) {
-      const h = i === 0 ? len : len * (0.45 + armorRand() * 0.4);
+      const h = i === 0 ? len : len * (0.45 + rnd() * 0.4);
       const stem = pivot(root, 0, 0, 0);
       // Euler order YXZ: tilt away from the cluster axis (X), then spin around it (Y).
-      if (i > 0) stem.rotation.set(spread * (0.4 + armorRand() * 0.6), armorRand() * Math.PI * 2, 0, "YXZ");
-      stem.add(part(shard(h * thick, h, h * thick * 0.8), armor(), 0, h * 0.8, 0));
+      if (i > 0) stem.rotation.set(spread * (0.4 + rnd() * 0.6), rnd() * Math.PI * 2, 0, "YXZ");
+      stem.add(part(shard(h * thick, h, h * thick * 0.8, rnd), armor(rnd), 0, h * 0.8, 0));
     }
     return root;
   }
@@ -461,17 +485,24 @@ export function buildCharacter(envMap, equip) {
   for (const [side, s] of [["L", -1], ["R", 1]]) {
     const shoulder = joints["shoulder" + side] = pivot(torso, s * 0.178 * TORSO_SCALE, 0.555 * TORSO_SCALE, 0);
     // Shoulder: a faceted crystal cap rounding out the deltoid, covered in
-    // small, mostly upright crystals growing densely over it (no plates).
+    // small, fairly broad crystals growing densely over it (no plates),
+    // each cluster pointing its own way — up, out, forward, back — so
+    // they read as grown, not combed.
     const SH = 0.75;                                                     // shoulder size (1 = original)
+    const CRYSTAL_SIZE = 1.3;                                            // shoulder crystals' overall size (width keeps pace with length)
     shoulder.add(part(crystalize(new THREE.IcosahedronGeometry(1, 1).scale(0.062 * SH, 0.055 * SH, 0.06 * SH), 0.1), armor(), s * 0.012 * SH, 0.0, 0));
-    for (const [ox, oy, oz, n, len] of [
-      [0.0, 0.04, -0.02, 3, 0.034], [0.02, 0.045, 0.02, 3, 0.038], [0.045, 0.025, -0.005, 3, 0.03],
-      [0.055, -0.01, 0.025, 2, 0.024], [0.05, -0.005, -0.03, 2, 0.022], [-0.015, 0.035, 0.035, 2, 0.026],
+    for (const [ox, oy, oz, n, len, dir] of [ // position, shards, length, direction (x = outward)
+      [0.0, 0.04, -0.02, 3, 0.034, [0.2, 0.8, -1]],      // top, raking back
+      [0.02, 0.045, 0.02, 3, 0.038, [0.5, 1, 0.8]],     // top, leaning forward and out
+      [0.045, 0.025, -0.005, 3, 0.03, [1, 0.35, -0.2]], // outer edge, jutting out
+      [0.055, -0.01, 0.025, 2, 0.024, [0.8, -0.3, 1]],  // low front, out, forward and a little down
+      [0.05, -0.005, -0.03, 2, 0.022, [0.7, 0.1, -1]],  // low back, out and back
+      [-0.015, 0.035, 0.035, 2, 0.026, [-0.5, 0.9, 1]],  // inner front, toward the collar
     ]) {
-      crystalCluster(shoulder, s * ox * SH, oy * SH, oz * SH, [s * (0.15 + ox * 4), 1, oz * 3], n, len * SH, 0.4);
+      crystalCluster(shoulder, s * ox * SH, oy * SH, oz * SH, [s * dir[0], dir[1], dir[2]], n, len * SH * CRYSTAL_SIZE, 0.8, 0.46);
     }
     shoulder.add(shapedLimb(0.3, thin([0.046, 0.05, 0.047, 0.042, 0.037]), MAT.suit));
-    const rerebrace = shapedLimb(0.17, thin([0.051, 0.054, 0.051, 0.047]), armor(), true);             // upper-arm shell
+    const rerebrace = shapedLimb(0.235, thin([0.051, 0.054, 0.05, 0.044]), armor(), true);            // upper-arm shell, down to just above the elbow
     rerebrace.position.y = -0.045;
     shoulder.add(rerebrace);
     const elbow = joints["elbow" + side] = pivot(shoulder, 0, -0.3, 0);
@@ -479,6 +510,8 @@ export function buildCharacter(envMap, equip) {
     elbow.add(shapedLimb(0.27, thin([0.037, 0.043, 0.04, 0.034, 0.028, 0.025]), armor(), true));                        // gauntlet
     crystalCluster(elbow, 0, -0.005, 0.03 * ARM_THIN, [0, 1, 0.45], 2, 0.03, 0.25);                            // elbow spike (up and back)
     crystalCluster(elbow, s * 0.035 * ARM_THIN, -0.13, 0.005, [s * 0.3, 1, 0.05], 3, 0.038, 0.25, 0.18);        // forearm blades
+    // Shoulder-style crystals all round the elbow, swept along the arm.
+    jointRing(elbow, s, { y: -0.005, r: 0.034 * ARM_THIN, count: 16, len: [0.012, 0.045], fold: -1 }); // she bends it forward
     elbow.add(part(crystalize(new THREE.CylinderGeometry(0.036 * ARM_THIN, 0.032 * ARM_THIN, 0.035, 8), 0.12), armor(), 0, -0.25, 0)); // wrist cuff
     const wrist = joints["wrist" + side] = pivot(elbow, 0, -0.27, 0);                                // hand pivot
     wrist.add(part(new THREE.BoxGeometry(0.03, 0.065, 0.055), MAT.trim, 0, -0.035, 0));             // palm
@@ -566,9 +599,12 @@ export function buildCharacter(envMap, equip) {
   for (const [side, s] of [["L", -1], ["R", 1]]) {
     const hip = joints["hip" + side] = pivot(rig, s * 0.092, -0.02, 0);
     hip.add(shapedLimb(0.47, [0.084, 0.083, 0.077, 0.069, 0.06, 0.051, 0.044], MAT.suit));                        // thigh
-    const cuisse = shapedLimb(0.3, [0.088, 0.088, 0.083, 0.075, 0.066, 0.058], armor(), true);  // thigh shell (tapers like the thigh)
+    const cuisse = shapedLimb(0.405, [0.088, 0.087, 0.08, 0.071, 0.06, 0.05], armor(), true);  // thigh shell (tapers like the thigh), down to the knee
     cuisse.position.y = -0.03;
     hip.add(cuisse);
+    // Shoulder-style crystals round the top of the thigh, mostly pointing
+    // down the leg; short on the inside, where the legs meet.
+    jointRing(hip, s, { y: -0.07, r: 0.095, count: 7, len: [0.014, 0.04], fold: -1, along: -1, inner: 0.25 });
     // Tasset: an angled plate hanging over the outer front of the hip.
     const tasset = part(crystalize(new THREE.OctahedronGeometry(1, 0).scale(0.06, 0.085, 0.02), 0.2), armor(), s * 0.045, -0.04, -0.07);
     tasset.rotation.set(0.15, -s * 0.5, s * 0.15);
@@ -576,6 +612,10 @@ export function buildCharacter(envMap, equip) {
     const knee = joints["knee" + side] = pivot(hip, 0, -0.47, 0);
     knee.add(part(shard(0.045, 0.06, 0.035), armor(), 0, 0, -0.05));                                // knee guard
     crystalCluster(knee, 0, 0.01, -0.055, [0, 1, -0.4], 3, 0.03, 0.3);                               // knee crystals
+    // Shoulder-style crystals all round the knee, swept along the leg.
+    jointRing(knee, s, { y: 0.0, r: 0.048, count: 20, len: [0.014, 0.055], fold: 1 }); // it bends backward
+    // …and round the ankle, mostly pointing up the shin.
+    jointRing(knee, s, { y: -0.38, r: 0.034, count: 6, len: [0.008, 0.024], fold: -1, inner: 0.6 });
     crystalCluster(knee, s * 0.04, -0.14, -0.01, [s * 0.3, 1, 0], 2, 0.025, 0.25, 0.18);             // shin fins
     knee.add(shapedLimb(0.43, [0.043, 0.05, 0.054, 0.05, 0.042, 0.034, 0.028, 0.025], armor(), true));                  // greave (calf curve)
     // Foot: a sculpted armored boot (see footGeometry) on a thin dark sole,
