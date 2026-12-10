@@ -32,7 +32,7 @@ const ORB_MIN = ENERGY_MAX * 0.05, ORB_MAX = ENERGY_MAX * 0.7;
 const ORB_CHARGE_RATE = 22.5;           // energy per second flowing in while held (5% → 70% in ~2.9 s)
 const ORB_RADIUS = 0.42 * CHAR_SCALE;   // the glowing body of a half-bar orb; the halo reaches further
 const orbRadius = (energy) => ORB_RADIUS * Math.cbrt(energy / (ENERGY_MAX * 0.5));
-const ORB_SPEED = 32, ORB_EDGE = 360;   // world units / s; distance from the centre where it ends
+const ORB_SPEED = 32, ORB_RANGE = 360;  // world units / s; how far it flies (from where it was thrown) before fading out
 const ORB_POP = 0.1, ORB_HOLD = 0.2, ORB_FADE = 0.5; // seconds: appearing, holding the pose after the throw, fading out
 // Blast radius, from the least charge to full: originally twice the orb's
 // size up to ~a bus length across, then made 50% bigger (BLAST_SCALE).
@@ -66,7 +66,7 @@ export function makeOrb() {
   scene.add(group);
   return group;
 }
-const orbs = [];                       // flying: [{ group, vel, age, fade, charge }]
+const orbs = [];                       // flying: [{ group, from, vel, age, fade, charge }]
 // charging: right-click held, orb between her palms; after: seconds of
 // follow-through pose left after the throw; charge: the orb's energy.
 export const orbCast = { charging: false, after: 0, t: 0, charge: 0, group: null };
@@ -83,7 +83,7 @@ export function startOrbCharge() {
 export function releaseOrb() {
   if (!orbCast.charging) return;
   palmsFocus(orbFrom, orbAim, orbRadius(orbCast.charge) * 1.1);
-  orbs.push({ group: orbCast.group, vel: orbAim.clone().multiplyScalar(ORB_SPEED), age: 0, fade: 1, charge: orbCast.charge });
+  orbs.push({ group: orbCast.group, from: orbFrom.clone(), vel: orbAim.clone().multiplyScalar(ORB_SPEED), age: 0, fade: 1, charge: orbCast.charge });
   Object.assign(orbCast, { charging: false, after: ORB_HOLD, group: null });
 }
 // A slash key while gathering: the orb isn't thrown, its energy goes into
@@ -115,7 +115,7 @@ export function updateOrbs(dt) {
     orbCast.group.scale.setScalar(r * pop * pulse);
   }
   // In flight: explode on touching the ground, a standing rock or a
-  // loose piece; fade out if it somehow reaches the edge.
+  // loose piece (even while fading); fade out once it's flown its range.
   for (let i = orbs.length - 1; i >= 0; i--) {
     const o = orbs[i], p = o.group.position, r = orbRadius(o.charge);
     o.age += dt;
@@ -124,13 +124,13 @@ export function updateOrbs(dt) {
     const struck = p.y - r * 0.5 < ground
       || world.colliders.some((c) => vA.set(p.x - c.x, p.y - c.y, p.z - c.z).lengthSq() < (c.r + r) ** 2)
       || pieces.some((q) => q.mesh.position.distanceToSquared(p) < (q.r + r) ** 2);
-    if (struck && o.fade >= 1) {
+    if (struck) {
       if (p.y < ground) p.y = ground;
       explode(p.clone(), o.charge);
       scene.remove(o.group); orbs.splice(i, 1);
       continue;
     }
-    if (Math.hypot(p.x, p.z) > ORB_EDGE || o.age > 30) o.fade -= dt / ORB_FADE;
+    if (p.distanceToSquared(o.from) > ORB_RANGE ** 2 || o.age > 30) o.fade -= dt / ORB_FADE;
     if (o.fade <= 0) { scene.remove(o.group); orbs.splice(i, 1); continue; }
     const pulse = 1 + 0.06 * Math.sin(o.age * 9) + 0.03 * Math.sin(o.age * 23);
     o.group.scale.setScalar(r * pulse * o.fade);
