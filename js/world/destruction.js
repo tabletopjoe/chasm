@@ -152,6 +152,13 @@ function retireRock(rock) {
   const i = world.colliders.indexOf(rock.col);
   if (i >= 0) world.colliders.splice(i, 1);
 }
+// A standing rock comes loose (whatever held it up is gone): it stops
+// being solid and falls as a loose piece with velocity `vel`, tumbling.
+export function loosen(rock, vel = new THREE.Vector3(), spin = new THREE.Vector3(rnd(-2, 2), rnd(-2, 2), rnd(-2, 2))) {
+  if (!rock.alive) return;
+  retireRock(rock);
+  addPiece(rock.mesh, rock.s * 0.8, false, vel.clone(), spin);
+}
 // Everything stacked above `rock` comes loose and topples toward `dir`
 // (higher rocks lean out further, so the column tips rather than drops).
 function unsupport(rock, dir) {

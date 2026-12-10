@@ -20,6 +20,7 @@ js/core/              engine-level, game-agnostic
   math.js             seeded RNG, noise, easing
 js/data/              content as plain data: no Three.js objects, no logic
   levels.js           level definitions
+  actors.js           enemy types (placeholder rock creatures)
 js/world/             the place she's in
   world.js            `world` state, loadLevel(id), updateWorld() (per frame), keepInBounds()
   zones.js            zone weights along a path level, the valley's centre line
@@ -28,6 +29,8 @@ js/world/             the place she's in
   scenery.js          per-chunk scatter: plan, then build near (rocks) / far (trees, mesas)
   sky.js              sky dome, lights, blending sky/fog/light between zones
   destruction.js      how rocks break (cut, shatter, debris physics)
+js/actors/            creatures in the world
+  enemies.js          spawns a level's enemies, wanders them, holds them together as parts break
 js/fx/                shared visual effects: particles, the effects light
 js/player/            her
   config.js           size constants
@@ -49,7 +52,8 @@ js/ui/                DOM screens: panels (menus + overlay), preview, hud
 ## Rules (keep these and the structure keeps holding)
 
 1. **Layers only import downward.** `core` imports nothing from the game.
-   `data` imports nothing. `fx` → core. `world` → core, data, fx. `player`
+   `data` imports nothing. `fx` → core. `world` → core, data, fx.
+   `actors` → core, data, world, fx. `player`
    and `combat` → core, world, fx, and each other only where they meet:
    combat reads her `character`, `stats` and `config`; posing
    (`player/animate.js`) reads combat state; controls call `combat.js`.
@@ -94,8 +98,9 @@ reshaping what's here:
 | Level switching / transitions | `world/world.js` | `loadLevel` exists; needs unload (dispose GPU resources, clear debris) and respawn |
 | Story flags, quests | `story/` + `data/quests.js` | flags in one saved object; quests listen to events |
 | Dialogue | `data/dialogue/` + `ui/dialogue.js` | data-driven lines and choices; sets flags |
-| NPCs, enemies | `actors/` + `data/actors.js` | share an actor update interface; enemies get health and hit reactions |
+| NPCs, enemies | `actors/` + `data/actors.js` (placeholders built) | enemies are made of ordinary destructible rocks moved each frame, so every attack already hits them; next: noticing her, attacks, health / hit reactions, streaming them with chunks |
 | Save / load | `core/save.js` (built) | systems call `registerSaver(name, { save, load })` from `main.js`; so far only `player` (position, view, flying). Story flags, broken rocks, level id go here next |
+| Accounts, cloud saves | `core/save.js` storage + a small backend | long-term plan: log in and resume anywhere. Savers already produce plain JSON, so only where `save.js` reads/writes changes (localStorage → the player's account); a server and hosting come with it |
 | Audio | `core/audio.js` | triggered from events |
 | Assets (models, textures) | `assets/` + a loader in `core/` | when procedural art isn't enough |
 
@@ -121,7 +126,7 @@ reloads.
 
 ## The frame, in order (see `main.js`)
 
-1. move the player → place her mesh
+1. move the player → place her mesh → move enemies
 2. advance the combo, stats, sword glow
 3. pose her (`animateCharacter`)
 4. abilities (trails, beam, orbs, slash hits), then destruction, explosions, particles, effects light

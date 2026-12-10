@@ -47,6 +47,20 @@ export const LEVELS = {
     extent: { x: [-900, 900], z: [400, -5100] },    // the area chunks are built in
     sunDir: [0.3, 0.12, -1],          // low in the sky, ahead (down the valley); sets the shadows too
 
+    // Enemies (types in data/actors.js): `count` of each, scattered over the
+    // valley floor between `along` distances from the start. A few more
+    // near the start, then spread down the whole valley for testing.
+    enemies: [
+      { type: "rockling", count: 10, along: [30, 700] },
+      { type: "pile", count: 7, along: [40, 700] },
+      { type: "drifter", count: 9, along: [30, 700] },
+      { type: "golem", count: 4, along: [60, 700] },
+      { type: "rockling", count: 50, along: [700, 4600] },
+      { type: "pile", count: 35, along: [700, 4600] },
+      { type: "drifter", count: 45, along: [700, 4600] },
+      { type: "golem", count: 22, along: [700, 4600] },
+    ],
+
     // How the ground is streamed in. Each chunk is `chunk` units square and
     // is built at the first LOD whose `within` distance covers it (cells
     // across = `segs`). Past the fog it isn't drawn at all. Rocks and

@@ -14,6 +14,7 @@ import { on } from "./core/events.js";
 import { registerSaver, loadGame, startAutosave } from "./core/save.js";
 import { world, loadLevel, updateWorld } from "./world/world.js";
 import { updateDestruction } from "./world/destruction.js";
+import { spawnEnemies, updateEnemies } from "./actors/enemies.js";
 import { applyFxLight } from "./fx/light.js";
 import { updateParticles } from "./fx/particles.js";
 import { character, buildCharacter } from "./player/body.js";
@@ -31,6 +32,7 @@ import { updateHud, updateGauges } from "./ui/hud.js";
 
 // ---- Build the world and the player. ----
 loadLevel("desert");
+spawnEnemies(world.level);
 buildCharacter(world.envMap, buildSword);
 addSwordGlow();
 scene.add(character.mesh);
@@ -62,6 +64,7 @@ function frame() {
   updateMovement(dt);
   const boostFrac = boostFraction();
   placeCharacter();
+  updateEnemies(dt, player.pos); // before the attacks, so hits test where they are now
   combat.updateAttacks(dt);
   updateStats(dt);
   combat.updateSword(dt);
