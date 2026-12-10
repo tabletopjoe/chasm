@@ -10,13 +10,15 @@ import * as THREE from "three";
 import { renderer, scene, camera, time } from "./core/engine.js";
 import { look } from "./core/input.js";
 import { settings } from "./core/settings.js";
+import { on } from "./core/events.js";
+import { registerSaver, loadGame, startAutosave } from "./core/save.js";
 import { world, loadLevel, updateWorld } from "./world/world.js";
 import { updateDestruction } from "./world/destruction.js";
 import { applyFxLight } from "./fx/light.js";
 import { updateParticles } from "./fx/particles.js";
 import { character, buildCharacter } from "./player/body.js";
 import { animateCharacter, pose } from "./player/animate.js";
-import { player, spawnPlayer, updateMovement } from "./player/movement.js";
+import { player, spawnPlayer, updateMovement, savePlayer, loadPlayer } from "./player/movement.js";
 import { placeCharacter, updateCamera, boostFraction } from "./player/camera.js";
 import { updateStats } from "./player/stats.js";
 import { initControls } from "./player/controls.js";
@@ -33,6 +35,16 @@ buildCharacter(world.envMap, buildSword);
 addSwordGlow();
 scene.add(character.mesh);
 spawnPlayer();
+
+// ---- Saving: pick up where she left off. ----
+// When she's put somewhere new (a save loaded, sent back to the start),
+// build the world round her there at once instead of streaming it in.
+const buildAroundHer = () => updateWorld(0, player.pos.x, player.pos.z, Infinity);
+on("game:loaded", buildAroundHer);
+on("player:moved", buildAroundHer);
+registerSaver("player", { save: savePlayer, load: loadPlayer });
+loadGame();
+startAutosave();
 
 // ---- Wire up input. Menus first, so an open menu gets keys before the game. ----
 initPanels();

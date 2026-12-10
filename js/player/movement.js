@@ -31,6 +31,20 @@ export function spawnPlayer() {
   player.mode = "ground";
 }
 
+// Saving: where she is, which way she's looking, and whether she's flying.
+export function savePlayer() {
+  const { pos } = player;
+  return { x: +pos.x.toFixed(2), y: +pos.y.toFixed(2), z: +pos.z.toFixed(2), yaw: +look.yaw.toFixed(3), pitch: +look.pitch.toFixed(3), flying: player.mode === "fly" };
+}
+export function loadPlayer({ x, y, z, yaw, pitch, flying }) {
+  const ground = world.heightAt(x, z);
+  player.pos.set(x, Math.max(y, ground), z); // never under the ground, even if the ground has changed since
+  player.vel.set(0, 0, 0);
+  player.mode = flying && y > ground + 0.05 ? "fly" : "ground";
+  look.yaw = yaw; look.pitch = pitch;
+  keepInBounds(player.pos, player.vel);
+}
+
 // Space: tap = jump/hop, hold = fly. The hold is measured in real time
 // (performance.now, not game frames), so a laggy frame can't shorten it.
 let spaceDownAt = 0;     // when Space went down (ms)

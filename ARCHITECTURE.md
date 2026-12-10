@@ -16,6 +16,7 @@ js/core/              engine-level, game-agnostic
   input.js            held keys, mouse look, pointer lock, key-handler chain
   events.js           event bus (on / emit)
   settings.js         saved player settings
+  save.js             saving the game: systems register a saver; autosave every few seconds and on close
   math.js             seeded RNG, noise, easing
 js/data/              content as plain data: no Three.js objects, no logic
   levels.js           level definitions
@@ -94,7 +95,7 @@ reshaping what's here:
 | Story flags, quests | `story/` + `data/quests.js` | flags in one saved object; quests listen to events |
 | Dialogue | `data/dialogue/` + `ui/dialogue.js` | data-driven lines and choices; sets flags |
 | NPCs, enemies | `actors/` + `data/actors.js` | share an actor update interface; enemies get health and hit reactions |
-| Save / load | `core/save.js` | serialises flags, player state, level id (settings already save) |
+| Save / load | `core/save.js` (built) | systems call `registerSaver(name, { save, load })` from `main.js`; so far only `player` (position, view, flying). Story flags, broken rocks, level id go here next |
 | Audio | `core/audio.js` | triggered from events |
 | Assets (models, textures) | `assets/` + a loader in `core/` | when procedural art isn't enough |
 

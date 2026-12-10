@@ -9,6 +9,9 @@
 //
 // Event names are "topic:what". Events in use so far:
 //   level:loaded   { id, level }   a level finished building
+//   game:saved     { savedAt }     the game was saved (core/save.js)
+//   game:loaded    { savedAt }     a save was loaded: everything has been put back
+//   player:moved   { pos }         she was put somewhere new (not by walking/flying), e.g. back to the start
 //   zone:entered   { zone, from }  she crossed into another zone of a path level (zone data from data/levels.js)
 //   panel:changed  { panel }       a side panel opened (1, 2 …) or all closed (0)
 // =====================================================================

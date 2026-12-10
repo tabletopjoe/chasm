@@ -8,9 +8,11 @@
 // <aside class="panel" id="panel-N"> to index.html, and a key in PANEL_KEYS.
 // =====================================================================
 import { renderer } from "../core/engine.js";
-import { keys, input, onKeyDown, isLocked, requestLock } from "../core/input.js";
+import { keys, input, look, onKeyDown, isLocked, requestLock } from "../core/input.js";
 import { settings, saveSettings } from "../core/settings.js";
-import { emit } from "../core/events.js";
+import { on, emit } from "../core/events.js";
+import { saveGame, loadGame, readSave } from "../core/save.js";
+import { player, spawnPlayer } from "../player/movement.js";
 
 const PANEL_KEYS = { KeyM: 1, KeyC: 2 };
 export const ui = { panel: 0 }; // which side panel is open (0 = none)
@@ -81,4 +83,26 @@ export function initPanels() {
   bindSetting("set-fov", "fov", "value", Number);
   bindSetting("set-hud", "showHud", "checked", Boolean);
   applySettings();
+  initSaveButtons();
+}
+
+// ---- Panel 1: save / load. ----
+function initSaveButtons() {
+  const status = document.getElementById("save-status");
+  const showStatus = () => {
+    const rec = readSave();
+    status.textContent = rec ? `Last saved ${new Date(rec.savedAt).toLocaleTimeString()}, ${Math.round(-(rec.data.player?.z ?? 0))}m along.` : "Nothing saved yet.";
+  };
+  on("game:saved", showStatus);
+  on("game:loaded", showStatus);
+  document.getElementById("save-now").addEventListener("click", () => saveGame());
+  document.getElementById("load-save").addEventListener("click", () => loadGame());
+  // Back to the level's start, facing down the valley (and save that).
+  document.getElementById("to-start").addEventListener("click", () => {
+    spawnPlayer();
+    look.yaw = 0; look.pitch = 0.05;
+    emit("player:moved", { pos: player.pos });
+    saveGame();
+  });
+  showStatus();
 }

@@ -78,6 +78,13 @@ canvas { display: block; }
 }
 .panel button.big:hover { background: rgba(224, 36, 74, 0.8); }
 .panel .soon { color: rgba(255, 255, 255, 0.45); font-style: italic; }
+.panel .note { color: rgba(255, 255, 255, 0.75); font-size: 0.9em; }
+.panel .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.panel .buttons button {
+  flex: 1 1 auto; padding: 6px 8px; border-radius: 7px; cursor: pointer; color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.35); background: rgba(255, 255, 255, 0.12);
+}
+.panel .buttons button:hover { background: rgba(224, 36, 74, 0.6); }
 .panel dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 0; }
 .panel dt { color: rgba(255, 255, 255, 0.6); }
 .panel dd { margin: 0; }
