@@ -148,6 +148,7 @@ function lavaMat() {
 // Take a standing rock out of the world (its collider too).
 function retireRock(rock) {
   rock.alive = false;
+  world.broken.add(rock.id); // stays broken if its chunk unloads and comes back
   const i = world.colliders.indexOf(rock.col);
   if (i >= 0) world.colliders.splice(i, 1);
 }

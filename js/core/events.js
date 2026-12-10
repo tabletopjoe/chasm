@@ -9,6 +9,7 @@
 //
 // Event names are "topic:what". Events in use so far:
 //   level:loaded   { id, level }   a level finished building
+//   zone:entered   { zone, from }  she crossed into another zone of a path level (zone data from data/levels.js)
 //   panel:changed  { panel }       a side panel opened (1, 2 …) or all closed (0)
 // =====================================================================
 const listeners = new Map(); // name → Set of handlers

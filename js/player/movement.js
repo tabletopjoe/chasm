@@ -13,7 +13,7 @@
 // =====================================================================
 import * as THREE from "three";
 import { keys, look, updateLookDir } from "../core/input.js";
-import { world, GRAVITY } from "../world/world.js";
+import { world, GRAVITY, keepInBounds } from "../world/world.js";
 import { PLAYER_RADIUS, PLAYER_HEIGHT } from "./config.js";
 
 export const player = {
@@ -162,8 +162,5 @@ export function updateMovement(dt) {
   }
 
   // --- World limits ---
-  const r = Math.hypot(pos.x, pos.z);
-  const { radius, ceiling } = world.bounds; // an invisible wall, well inside the rim and mesas, and a height limit
-  if (r > radius) { pos.x *= radius / r; pos.z *= radius / r; }
-  if (pos.y > ceiling) { pos.y = ceiling; vel.y = Math.min(vel.y, 0); }
+  keepInBounds(pos, vel); // invisible walls up the valley sides and at its ends, and a height limit
 }

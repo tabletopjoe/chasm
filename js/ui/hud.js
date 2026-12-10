@@ -22,5 +22,5 @@ export function updateHud() {
   const p = player.pos;
   hud.textContent =
     `${player.mode}${player.boosting ? " · BOOST" : ""} · ${view.firstPerson ? "first-person" : "chase"} cam · ${GRIPS[sword.grip].name} grip · ` +
-    `altitude ${(p.y - world.heightAt(p.x, p.z)).toFixed(1)} · speed ${player.vel.length().toFixed(1)}`;
+    `altitude ${(p.y - world.heightAt(p.x, p.z)).toFixed(1)} · speed ${player.vel.length().toFixed(1)} · ${world.zone?.name ?? ""} ${Math.round(-p.z)}m`;
 }

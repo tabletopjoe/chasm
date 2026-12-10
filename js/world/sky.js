@@ -7,9 +7,12 @@
 import * as THREE from "three";
 import { renderer } from "../core/engine.js";
 
-// Builds the sky dome and lights into `root`. Returns { sky, sun, sunDir }.
+// Builds the sky dome and lights into `root`, coloured like the level's
+// first zone (applyAtmosphere() blends them as she travels).
+// Returns { sky, sun, hemi, sunDir }.
 export function buildSky(level, root) {
-  const SUN_DIR = new THREE.Vector3(...level.sky.sunDir).normalize();
+  const SUN_DIR = new THREE.Vector3(...level.sunDir).normalize();
+  const first = level.zones[0];
 
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(1000, 32, 16),
@@ -17,10 +20,10 @@ export function buildSky(level, root) {
       side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false,
       uniforms: {
         sunDir:  { value: SUN_DIR },
-        zenith:  { value: new THREE.Color(level.sky.zenith) },
-        mid:     { value: new THREE.Color(level.sky.mid) },
-        horizon: { value: new THREE.Color(level.sky.horizon) },
-        glow:    { value: new THREE.Color(level.sky.glow) },
+        zenith:  { value: new THREE.Color(first.sky.zenith) },
+        mid:     { value: new THREE.Color(first.sky.mid) },
+        horizon: { value: new THREE.Color(first.sky.horizon) },
+        glow:    { value: new THREE.Color(first.sky.glow) },
       },
       vertexShader: /* glsl */ `
         varying vec3 vDir;
@@ -51,8 +54,9 @@ export function buildSky(level, root) {
 
   // Lights: a warm low sun that casts long shadows, plus a sky/ground fill
   // (peach from above, deep rust bounced up from the sand).
-  root.add(new THREE.HemisphereLight(level.light.sky, level.light.ground, level.light.fill));
-  const sun = new THREE.DirectionalLight(level.light.sun, level.light.sunPower);
+  const hemi = new THREE.HemisphereLight(first.light.sky, first.light.ground, first.light.fill);
+  root.add(hemi);
+  const sun = new THREE.DirectionalLight(first.light.sun, first.light.sunPower);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
   sun.shadow.bias = -0.0005;
@@ -61,7 +65,37 @@ export function buildSky(level, root) {
   root.add(sun);
   root.add(sun.target); // the sun follows the player (see main.js) so nearby shadows stay sharp
 
-  return { sky, sun, sunDir: SUN_DIR };
+  return { sky, sun, hemi, sunDir: SUN_DIR };
+}
+
+// Blend the sky, fog and light between zones: `w` = zone weights at the
+// viewer (see zones.js). Called every frame, so crossing from one zone
+// into the next changes the air gradually.
+const mixC = new THREE.Color(), oneC = new THREE.Color();
+function blendColor(target, w, zones, get) {
+  mixC.setRGB(0, 0, 0);
+  for (let i = 0; i < zones.length; i++) {
+    if (w[i] < 1e-4) continue;
+    oneC.setHex(get(zones[i]));
+    mixC.r += oneC.r * w[i]; mixC.g += oneC.g * w[i]; mixC.b += oneC.b * w[i];
+  }
+  target.copy(mixC);
+}
+export function applyAtmosphere(world, fog, w) {
+  const zones = world.level.zones, u = world.sky.material.uniforms;
+  for (const k of ["zenith", "mid", "horizon", "glow"]) blendColor(u[k].value, w, zones, (Z) => Z.sky[k]);
+  fog.color.copy(u.horizon.value); // fog fades into the horizon
+  let near = 0, far = 0, fill = 0, power = 0;
+  for (let i = 0; i < zones.length; i++) {
+    near += zones[i].fog.near * w[i]; far += zones[i].fog.far * w[i];
+    fill += zones[i].light.fill * w[i]; power += zones[i].light.sunPower * w[i];
+  }
+  fog.near = near; fog.far = far;
+  blendColor(world.hemi.color, w, zones, (Z) => Z.light.sky);
+  blendColor(world.hemi.groundColor, w, zones, (Z) => Z.light.ground);
+  blendColor(world.sun.color, w, zones, (Z) => Z.light.sun);
+  world.hemi.intensity = fill;
+  world.sun.intensity = power;
 }
 
 // Reflections: metal and gloss need something to reflect. We render the

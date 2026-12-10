@@ -19,7 +19,7 @@ export function mulberry32(seed) {
 }
 
 // Value noise: random heights on an integer grid, smoothly blended between.
-function hash(x, z) {
+export function hash(x, z) { // 0 … 1, the same for the same integer (x, z)
   let h = Math.imul(x | 0, 374761393) + Math.imul(z | 0, 668265263);
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;

@@ -10,7 +10,7 @@ import * as THREE from "three";
 import { renderer, scene, camera, time } from "./core/engine.js";
 import { look } from "./core/input.js";
 import { settings } from "./core/settings.js";
-import { world, loadLevel } from "./world/world.js";
+import { world, loadLevel, updateWorld } from "./world/world.js";
 import { updateDestruction } from "./world/destruction.js";
 import { applyFxLight } from "./fx/light.js";
 import { updateParticles } from "./fx/particles.js";
@@ -62,9 +62,10 @@ function frame() {
   updateParticles(dt);
   applyFxLight();
 
-  // Camera, sun, HUD, draw.
+  // Camera, the world streamed in round her, sun, HUD, draw.
   updateCamera(dt, boostFrac);
   const p = player.pos;
+  updateWorld(dt, p.x, p.z);
   world.sun.position.copy(p).addScaledVector(world.sunDir, 150);
   world.sun.target.position.copy(p);
   updateGauges();

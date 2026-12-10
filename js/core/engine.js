@@ -21,7 +21,7 @@ document.body.appendChild(renderer.domElement);
 export const scene = new THREE.Scene();
 
 // Far clip is large now that the world is big and we can fly high.
-export const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 1500);
+export const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.05, 1700);
 
 // Game time: `elapsed` = total seconds of (clamped) frame time so far,
 // advanced once per frame by the game loop. Animations that wobble or

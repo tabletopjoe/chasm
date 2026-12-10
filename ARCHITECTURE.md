@@ -20,8 +20,12 @@ js/core/              engine-level, game-agnostic
 js/data/              content as plain data: no Three.js objects, no logic
   levels.js           level definitions
 js/world/             the place she's in
-  world.js            `world` state + loadLevel(id)
-  sky.js terrain.js scenery.js   builders a level is made from
+  world.js            `world` state, loadLevel(id), updateWorld() (per frame), keepInBounds()
+  zones.js            zone weights along a path level, the valley's centre line
+  chunks.js           streams ground + scenery in chunks around her (LOD by distance, nothing past the fog)
+  terrain.js          height field, ground colours, one chunk's mesh
+  scenery.js          per-chunk scatter: plan, then build near (rocks) / far (trees, mesas)
+  sky.js              sky dome, lights, blending sky/fog/light between zones
   destruction.js      how rocks break (cut, shatter, debris physics)
 js/fx/                shared visual effects: particles, the effects light
 js/player/            her
@@ -94,10 +98,30 @@ reshaping what's here:
 | Audio | `core/audio.js` | triggered from events |
 | Assets (models, textures) | `assets/` + a loader in `core/` | when procedural art isn't enough |
 
+## Big levels: zones and streaming
+
+A `"path"` level (data/levels.js) is a long valley running toward -z,
+made of zones in order (desert → foothills → woods → mountains). Every
+zone carries its own terrain layers, colours, scatter, sky, fog, light
+and bounds, and neighbours blend over a soft, wavy band, so a new zone
+is data only.
+
+The level is never built whole. It's cut into chunks (`streaming.chunk`
+units square). Each frame `updateWorld()` asks every chunk what it
+should have at her distance: fine ground close by, coarser further out
+(chunk skirts hide the seams), none past the fog; trees and mesas out to
+the fog; rocks, pebbles and colliders only within `streaming.near`.
+Building is queued nearest-first under a per-frame time budget. The fog
+is what hides the edge, so fog distance and streaming distance are the
+same number. `world.colliders` / `world.rocks` therefore hold only
+what's near; destroyed rock ids go in `world.broken` so they stay gone.
+Scenery is seeded per chunk, so a chunk is identical every time it
+reloads.
+
 ## The frame, in order (see `main.js`)
 
 1. move the player → place her mesh
 2. advance the combo, stats, sword glow
 3. pose her (`animateCharacter`)
 4. abilities (trails, beam, orbs, slash hits), then destruction, explosions, particles, effects light
-5. camera, sun, HUD, render, character preview
+5. camera, world streaming + zone atmosphere (`updateWorld`), sun, HUD, render, character preview
