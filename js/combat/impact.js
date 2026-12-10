@@ -3,15 +3,15 @@
 //   • Crystal body (Q held, not boosting): anything she touches — rocks,
 //     enemies, loose pieces — is sliced through along her path, the cut
 //     faces molten (a lava cut), the halves parting to either side.
-//   • Rocket spear (Q held while boosting, F): a spear of crystal light
-//     forms ahead of her along her flight, and whatever it meets is torn
+//   • Rocket spear (Q held while boosting, F): an unseen spear reaches
+//     ahead of her along her flight, and whatever it meets is torn
 //     apart and flung aside, so she rips straight through instead of
 //     being stopped.
 // Either way, holding Q costs nothing by itself: crystal energy is spent
 // only on contact, per thing struck (more for bigger things; loose debris
 // costs half, and crumbs are ignored). With too
 // little left for a hit, the gauge flashes and she just bumps into it.
-// Her armour glows while it's armed.
+// While armed she's outlined in a thin, soft aura of crystal light.
 //
 // It reads her movement (player.pos / vel / boosting) and breaks things
 // through world/destruction.js, like the other attacks.
@@ -20,13 +20,12 @@ import * as THREE from "three";
 import { scene, time } from "../core/engine.js";
 import { keys } from "../core/input.js";
 import { UP } from "../core/math.js";
-import { CHAR_SCALE, PLAYER_RADIUS, PLAYER_HEIGHT } from "../player/config.js";
+import { PLAYER_RADIUS, PLAYER_HEIGHT } from "../player/config.js";
 import { character } from "../player/body.js";
 import { player } from "../player/movement.js";
 import { stats, spendEnergy, energyShort } from "../player/stats.js";
 import { cuttables, cutObject, blast, nextCutId, pieces, MIN_CUT_R } from "../world/destruction.js";
 import { emitEmbers } from "../fx/particles.js";
-import { requestFxLight } from "../fx/light.js";
 
 // Costs: crystal energy per thing struck = base + size × perSize.
 const BODY_COST = { base: 2, perSize: 1.5 };
@@ -41,26 +40,101 @@ const DEBRIS_MIN_R = 0.3;        // …and crumbs smaller than this are ignored
 
 // mode: null | "body" | "spear"; glow: 0 … 1 eased; cutId: the current
 // cut's id (renewed every RECUT seconds so she can keep slicing debris).
-export const impact = { mode: null, glow: 0, spear: 0, cutId: 0, cutAge: 99 };
+export const impact = { mode: null, glow: 0, cutId: 0, cutAge: 99 };
 
-// ---- The spear's look: nested cones of additive light, base at her
-//      chest, pointing along her flight. ----
-const coneGeo = new THREE.ConeGeometry(1, 1, 10, 1, true).translate(0, 0.5, 0); // base at 0, tip at +1
-const glowMat = (color, opacity, side) => new THREE.MeshBasicMaterial({
-  color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side,
+// ---- Her aura: a thin halo of crystal light just outside her outline.
+//      Every mesh of hers (not the sword) gets a twin sharing its
+//      geometry, pushed out a little along smoothed normals and drawn
+//      inside-out (back faces only): her body hides it everywhere except
+//      the narrow band past her silhouette. It's brightest against her
+//      and fades outward, pink to cherry, far softer than a sword slash.
+//      Built on first use. ----
+const AURA = {
+  thickness: 0.018,   // the halo's width (body units, before CHAR_SCALE)
+  inner: 0xffb8cc,    // against her body …
+  outer: 0xe8476a,    // … to the halo's outer edge
+  strength: 0.5,      // brightness at full glow (a slash's glow is ~2× this)
+};
+const auraMat = new THREE.ShaderMaterial({
+  uniforms: {
+    thickness: { value: AURA.thickness },
+    inner: { value: new THREE.Color(AURA.inner) },
+    outer: { value: new THREE.Color(AURA.outer) },
+    strength: { value: 0 },
+    time: { value: 0 },
+  },
+  vertexShader: /* glsl */`
+    attribute vec3 auraDir;
+    uniform float thickness, time;
+    varying vec3 vN, vView;
+    varying float vShimmer;
+    void main() {
+      vec3 p = position + auraDir * thickness;
+      vec4 mv = modelViewMatrix * vec4(p, 1.0);
+      vN = normalize(normalMatrix * auraDir);
+      vView = normalize(-mv.xyz);
+      vec4 w = modelMatrix * vec4(p, 1.0);
+      vShimmer = 0.75 + 0.25 * sin(w.y * 9.0 - time * 7.0 + w.x * 3.0);
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: /* glsl */`
+    uniform vec3 inner, outer;
+    uniform float strength;
+    varying vec3 vN, vView;
+    varying float vShimmer;
+    void main() {
+      float edge = 1.0 - abs(dot(normalize(vN), normalize(vView))); // 0 against her … 1 at the outer edge
+      float a = pow(1.0 - edge, 0.7);
+      gl_FragColor = vec4(mix(inner, outer, edge), a * strength * vShimmer);
+    }`,
+  side: THREE.BackSide, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
 });
-// [colour, opacity, width fraction, sides]. The outer layers are drawn
-// from outside only: from the chase camera, right behind her, you look
-// into the cone's open base, and its inside would wash over the view.
-const SPEAR_LAYERS = [[0xffffff, 0.9, 0.22, THREE.DoubleSide], [0xffb8cc, 0.45, 0.55, THREE.FrontSide], [0xe8476a, 0.16, 0.9, THREE.FrontSide]];
-const spearMesh = new THREE.Group();
-for (const [c, o, w, sides] of SPEAR_LAYERS) {
-  const m = new THREE.Mesh(coneGeo, glowMat(c, o, sides));
-  m.userData = { opacity: o, width: w };
-  spearMesh.add(m);
+const auraMeshes = [];
+
+// Average the normals of vertices that share a position, so the shell
+// swells smoothly instead of splitting her flat crystal facets apart.
+function smoothDirs(geo) {
+  const p = geo.attributes.position, n = geo.attributes.normal;
+  const sum = new Map(), key = (i) => `${Math.round(p.getX(i) * 1e4)},${Math.round(p.getY(i) * 1e4)},${Math.round(p.getZ(i) * 1e4)}`;
+  const keys = [];
+  for (let i = 0; i < p.count; i++) {
+    const k = key(i); keys.push(k);
+    const a = sum.get(k) || [0, 0, 0];
+    a[0] += n.getX(i); a[1] += n.getY(i); a[2] += n.getZ(i);
+    sum.set(k, a);
+  }
+  const dirs = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    const [x, y, z] = sum.get(keys[i]), l = Math.hypot(x, y, z) || 1;
+    dirs[i * 3] = x / l; dirs[i * 3 + 1] = y / l; dirs[i * 3 + 2] = z / l;
+  }
+  return new THREE.BufferAttribute(dirs, 3);
 }
-spearMesh.visible = false;
-scene.add(spearMesh);
+
+function buildAura() {
+  const skip = new Set();
+  character.joints.sword?.traverse((o) => skip.add(o));
+  const targets = [];
+  character.mesh.traverse((m) => {
+    if (!m.isMesh || skip.has(m) || m.material.transparent || !m.geometry.attributes.normal) return;
+    targets.push(m);
+  });
+  const shared = new Map(); // geometry → aura geometry (parts can share one)
+  for (const m of targets) {
+    if (!shared.has(m.geometry)) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", m.geometry.attributes.position);
+      g.setAttribute("auraDir", smoothDirs(m.geometry));
+      if (m.geometry.index) g.setIndex(m.geometry.index);
+      shared.set(m.geometry, g);
+    }
+    const a = new THREE.Mesh(shared.get(m.geometry), auraMat);
+    a.renderOrder = 2;
+    a.visible = false;
+    m.add(a);
+    auraMeshes.push(a);
+  }
+}
 
 const dir = new THREE.Vector3(), side = new THREE.Vector3(), base = new THREE.Vector3();
 const zone = []; // hit spheres this frame: [x, y, z, r]
@@ -83,31 +157,18 @@ export function updateImpact(dt) {
   if (side.lengthSq() < 1e-4) side.set(1, 0, 0);
   side.normalize();
 
-  // ---- Glow: armour lights up while armed, brightest as a spear. ----
-  const want = impact.mode === "spear" ? 1 : impact.mode ? 0.65 : 0;
+  // ---- Glow: a soft aura around her while armed, a touch stronger as a
+  //      spear. Nothing else on her lights up. ----
+  const want = impact.mode === "spear" ? 1 : impact.mode ? 0.75 : 0;
   impact.glow += (want - impact.glow) * (1 - Math.exp(-8 * dt));
-  impact.spear += ((impact.mode === "spear" ? 1 : 0) - impact.spear) * (1 - Math.exp(-10 * dt));
-  const flicker = 1 + 0.12 * Math.sin(time.elapsed * 23) * impact.glow;
-  for (const m of character.armorMats) m.emissiveIntensity = 0.1 + 0.9 * impact.glow * flicker;
+  const flicker = 1 + 0.08 * Math.sin(time.elapsed * 23) * impact.glow;
+  if (!auraMeshes.length && impact.glow > 0.01) buildAura();
+  const auraOn = impact.glow > 0.02 && character.mesh.visible;
+  auraMat.uniforms.strength.value = AURA.strength * impact.glow * flicker;
+  auraMat.uniforms.time.value = time.elapsed;
+  for (const a of auraMeshes) a.visible = auraOn;
   base.set(pos.x, pos.y + 0.75 * PLAYER_HEIGHT, pos.z);
-  if (impact.glow > 0.05) requestFxLight(base, 4 + 10 * impact.glow, 10);
-
-  // ---- The spear mesh. ----
-  const len = SPEAR_LEN[0] + (SPEAR_LEN[1] - SPEAR_LEN[0]) * Math.min(1, speed / 40);
-  spearMesh.visible = impact.spear > 0.02;
-  if (spearMesh.visible) {
-    spearMesh.position.copy(base).addScaledVector(dir, -0.4 * CHAR_SCALE); // base just behind her chest
-    spearMesh.quaternion.setFromUnitVectors(UP, dir);
-    const pulse = 1 + 0.08 * Math.sin(time.elapsed * 31);
-    for (const m of spearMesh.children) {
-      const w = SPEAR_WIDTH * m.userData.width * pulse;
-      m.scale.set(w, len * impact.spear, w);
-      m.material.opacity = m.userData.opacity * impact.spear;
-    }
-    if (Math.random() < 0.5) emitEmbers(vA.copy(base).addScaledVector(dir, len * 0.9), 1, 2, 0.3); // sparks off the tip
-  } else if (impact.mode === "body" && Math.random() < 0.25) {
-    emitEmbers(vA.set(pos.x, pos.y + Math.random() * PLAYER_HEIGHT, pos.z), 1, 1, PLAYER_RADIUS);
-  }
+  const len = SPEAR_LEN[0] + (SPEAR_LEN[1] - SPEAR_LEN[0]) * Math.min(1, speed / 40); // the spear's reach (unseen)
 
   if (!impact.mode) return;
 
