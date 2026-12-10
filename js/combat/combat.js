@@ -14,6 +14,9 @@ import { GRIPS, updateSwordGlow } from "./sword.js";
 import { updateTrails } from "./trails.js";
 import { armWave, updateWaves } from "./wave.js";
 import { slashHits } from "./hits.js";
+import { impact, updateImpact } from "./impact.js";
+
+export { impact }; // crystal body / rocket spear state, for the HUD
 
 const handsBusy = () => beam.active || orbBusy(); // casting: no slashing
 
@@ -59,5 +62,6 @@ export function updateAbilities(dt, sweeping, trailsOn) {
   updateBeam(dt, slashing(), orbBusy());
   updateOrbs(dt);
   updateWaves(dt, sweeping);
+  updateImpact(dt);
   slashHits(sweeping);
 }

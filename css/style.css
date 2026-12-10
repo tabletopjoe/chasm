@@ -20,7 +20,7 @@ canvas { display: block; }
 .gauge i { position: absolute; display: block; }
 #health-bar { width: 200px; height: 12px; }
 #health-bar i { left: 0; top: 0; bottom: 0; width: 100%; background: linear-gradient(90deg, #8e0c28, #e0244a); }
-#crystal-bar { width: 14px; height: 120px; }
+#crystal-bar { width: 14px; height: 180px; }
 #crystal-bar i {
   left: 0; right: 0; bottom: 0; height: 100%;
   background: linear-gradient(0deg, #e8476a, #ffb8cc 70%, #fff); box-shadow: 0 0 10px rgba(255, 184, 204, 0.8);

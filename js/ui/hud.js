@@ -7,6 +7,7 @@ import { stats, ENERGY_MAX } from "../player/stats.js";
 import { player } from "../player/movement.js";
 import { view } from "../player/camera.js";
 import { sword, GRIPS } from "../combat/sword.js";
+import { impact } from "../combat/combat.js";
 
 const hud = document.getElementById("hud");
 const crystalBar = document.getElementById("crystal-bar"), crystalFill = crystalBar.querySelector("i");
@@ -21,6 +22,6 @@ export function updateGauges() {
 export function updateHud() {
   const p = player.pos;
   hud.textContent =
-    `${player.mode}${player.boosting ? " · BOOST" : ""} · ${view.firstPerson ? "first-person" : "chase"} cam · ${GRIPS[sword.grip].name} grip · ` +
+    `${player.mode}${player.boosting ? " · BOOST" : ""}${impact.mode === "spear" ? " · ROCKET SPEAR" : impact.mode ? " · CRYSTAL BODY" : ""} · ${view.firstPerson ? "first-person" : "chase"} cam · ${GRIPS[sword.grip].name} grip · ` +
     `altitude ${(p.y - world.heightAt(p.x, p.z)).toFixed(1)} · speed ${player.vel.length().toFixed(1)} · ${world.zone?.name ?? ""} ${Math.round(-p.z)}m`;
 }

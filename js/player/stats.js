@@ -5,8 +5,8 @@
 // once she stops using it. All placeholder numbers until the real
 // mechanics are worked out.
 // =====================================================================
-export const ENERGY_MAX = 100;
-const ENERGY_REGEN = 45;        // per second (≈2 s from empty)…
+export const ENERGY_MAX = 150;   // (was 100: abilities' costs stayed the same, so she has 50% more to spend)
+const ENERGY_REGEN = 45;        // per second (≈3.3 s from empty)…
 const REGEN_DELAY = 0.35;       // …starting this long after she last used any
 
 // sinceUse: seconds since energy was last spent; flash: seconds left of

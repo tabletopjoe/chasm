@@ -33,6 +33,7 @@ export const character = {
   rig: null,          // pivot at hip height
   joints: {},         // name → pivot Group (torso, head, shoulderL, elbowL, wristL, fingersL, hipL, kneeL, … sword)
   hairStrands: [],    // pivots at each crystal hair strand's root
+  armorMats: [],      // her armour's cherry shades (shared by every armour piece), e.g. to make it glow
 };
 
 // `envMap`: the sky reflection for the armour (world.envMap).
@@ -634,7 +635,7 @@ export function buildCharacter(envMap, equip) {
     new Set([...Object.values(joints), ...hairStrands, rig]),
     new Set([joints.fingersL, joints.fingersR]));
 
-  return Object.assign(character, { mesh: playerMesh, rig, joints, hairStrands });
+  return Object.assign(character, { mesh: playerMesh, rig, joints, hairStrands, armorMats });
 }
 
 // Merge her fixed parts: every mesh is rigidly attached to the nearest

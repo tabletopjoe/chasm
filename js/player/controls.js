@@ -4,6 +4,7 @@
 //   Left-click: slash (hold through a spin slash: tornado)
 //   Right-click (hold): energy beam; with Q held: charge an orb, release to throw
 //   1–4: one particular slash; while charging an orb: a charged energy wave instead of the throw · Space: jump / fly · V: camera · R: grip
+//   Q (hold): her body cuts what it touches; with F boost, a rocket spear (combat/impact.js)
 // =====================================================================
 import { onKeyDown, input, isLocked, keys } from "../core/input.js";
 import * as combat from "../combat/combat.js";

@@ -46,6 +46,7 @@ js/combat/            her abilities
   sword.js            sword model, grips, glow
   beam.js orb.js aim.js   energy casts
   wave.js             charged wave: the ripple a charged slash sends out (draws with trails.js)
+  impact.js           Q held: her body cuts what it touches; with boost, a rocket spear (energy per contact)
 js/ui/                DOM screens: panels (menus + overlay), preview, hud
 ```
 
@@ -55,7 +56,7 @@ js/ui/                DOM screens: panels (menus + overlay), preview, hud
    `data` imports nothing. `fx` → core. `world` → core, data, fx.
    `actors` → core, data, world, fx. `player`
    and `combat` → core, world, fx, and each other only where they meet:
-   combat reads her `character`, `stats` and `config`; posing
+   combat reads her `character`, `stats`, `config` and (for impact.js) `player` movement; posing
    (`player/animate.js`) reads combat state; controls call `combat.js`.
    Within combat, ability modules (combo, beam, orb) don't import each
    other; `combat.js` holds the rules between them. `ui` can read anything,

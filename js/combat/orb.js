@@ -2,15 +2,15 @@
 // Energy orb: hold Q, then hold right-click to charge, release to throw.
 // The same hands-out pose as the beam, but instead of a stream she
 // gathers crystal energy into a ball of light between her palms. The
-// moment right-click goes down the orb takes ORB_MIN (5% of the bar);
+// moment right-click goes down the orb takes ORB_MIN (5 energy);
 // while it's held, more flows in from the bar (ORB_CHARGE_RATE) until the
-// orb holds ORB_MAX (70%), where it stops — she can hold a full orb as
+// orb holds ORB_MAX (70 energy), where it stops — she can hold a full orb as
 // long as she likes (the bar doesn't refill while she holds it).
 // Releasing right-click flings it along the crosshair. Or, pressing a
 // slash key (1-4) while gathering pours the orb into her sword instead:
 // no throw, a charged energy wave (absorbOrb, used by combat.js). So a tap throws a
 // small orb, a long hold a big one: its volume goes with its energy
-// (radius ∝ cube root), sized so a half-bar orb is a large yoga ball next
+// (radius ∝ cube root), sized so a 50-energy orb is a large yoga ball next
 // to her (she's ~1.45 world units tall).
 // It explodes on touching the ground, a rock or debris: its blast radius
 // grows with its charge, from twice the orb's own size at the least
@@ -21,17 +21,17 @@ import * as THREE from "three";
 import { scene } from "../core/engine.js";
 import { lerp } from "../core/math.js";
 import { CHAR_SCALE } from "../player/config.js";
-import { stats, spendEnergy, energyShort, ENERGY_MAX } from "../player/stats.js";
+import { stats, spendEnergy, energyShort } from "../player/stats.js";
 import { world } from "../world/world.js";
 import { pieces, blast } from "../world/destruction.js";
 import { emitEmbers, emitPuffs, DUST_RGB } from "../fx/particles.js";
 import { requestFxLight } from "../fx/light.js";
 import { palmsFocus } from "./aim.js";
 
-const ORB_MIN = ENERGY_MAX * 0.05, ORB_MAX = ENERGY_MAX * 0.7;
-const ORB_CHARGE_RATE = 22.5;           // energy per second flowing in while held (5% → 70% in ~2.9 s)
-const ORB_RADIUS = 0.42 * CHAR_SCALE;   // the glowing body of a half-bar orb; the halo reaches further
-const orbRadius = (energy) => ORB_RADIUS * Math.cbrt(energy / (ENERGY_MAX * 0.5));
+const ORB_MIN = 5, ORB_MAX = 70;        // crystal energy (fixed amounts, so a bigger bar means more orbs)
+const ORB_CHARGE_RATE = 22.5;           // energy per second flowing in while held (5 → 70 in ~2.9 s)
+const ORB_RADIUS = 0.42 * CHAR_SCALE;   // the glowing body of a 50-energy orb; the halo reaches further
+const orbRadius = (energy) => ORB_RADIUS * Math.cbrt(energy / 50);
 const ORB_SPEED = 32, ORB_RANGE = 360;  // world units / s; how far it flies (from where it was thrown) before fading out
 const ORB_POP = 0.1, ORB_HOLD = 0.2, ORB_FADE = 0.5; // seconds: appearing, holding the pose after the throw, fading out
 // Blast radius, from the least charge to full: originally twice the orb's
