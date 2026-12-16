@@ -1,6 +1,6 @@
 // =====================================================================
 // Menu panels and the "Click to play" overlay. Icons top-left toggle
-// side panels (M = 1 menu & settings, C = 2 character). Opening one frees
+// side panels (M = 1 menu & settings, C = 2 character, P = 3 portals). Opening one frees
 // the mouse (so you can click in it) and keeps keys away from the game;
 // the world keeps running. Clicking the world closes it and resumes.
 //
@@ -13,8 +13,10 @@ import { settings, saveSettings } from "../core/settings.js";
 import { on, emit } from "../core/events.js";
 import { saveGame, loadGame, readSave } from "../core/save.js";
 import { player, spawnPlayer } from "../player/movement.js";
+import { LEVELS } from "../data/levels.js";
+import { destinations, travelTo } from "../game/travel.js";
 
-const PANEL_KEYS = { KeyM: 1, KeyC: 2 };
+const PANEL_KEYS = { KeyM: 1, KeyC: 2, KeyP: 3 };
 export const ui = { panel: 0 }; // which side panel is open (0 = none)
 
 const panels = Object.fromEntries([...document.querySelectorAll(".panel")].map((el) => [Number(el.id.replace("panel-", "")), el]));
@@ -84,6 +86,39 @@ export function initPanels() {
   bindSetting("set-hud", "showHud", "checked", Boolean);
   applySettings();
   initSaveButtons();
+  initPortals();
+}
+
+// ---- Panel 3: portals. Rebuilt each time it opens (areas unlock, she moves). ----
+function initPortals() {
+  const list = document.getElementById("portal-list");
+  const hex = (c) => "#" + c.toString(16).padStart(6, "0");
+  const fill = () => {
+    list.replaceChildren(...destinations().map((d) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.innerHTML = `<i class="dot"></i><span><b></b><small></small></span>`;
+      b.querySelector(".dot").style.color = d.color != null ? hex(d.color) : "#d8d8de";
+      b.querySelector("b").textContent = d.name;
+      if (d.here) b.querySelector("b").insertAdjacentHTML("beforeend", `<span class="here">here</span>`);
+      b.querySelector("small").textContent = d.description;
+      b.addEventListener("click", () => { togglePanel(0); travelTo(d.id); requestLock(); });
+      return b;
+    }));
+  };
+  on("panel:changed", ({ panel }) => { if (panel === 3) fill(); });
+
+  // The fade while the level swaps, then the new place's name.
+  const fade = document.getElementById("fade"), name = document.getElementById("place-name");
+  let nameTimer = 0;
+  on("travel:leaving", () => fade.classList.add("on"));
+  on("travel:arrived", (e) => {
+    fade.classList.remove("on");
+    name.textContent = e.name;
+    name.classList.add("show");
+    clearTimeout(nameTimer);
+    nameTimer = setTimeout(() => name.classList.remove("show"), 1800);
+  });
 }
 
 // ---- Panel 1: save / load. ----
@@ -91,7 +126,10 @@ function initSaveButtons() {
   const status = document.getElementById("save-status");
   const showStatus = () => {
     const rec = readSave();
-    status.textContent = rec ? `Last saved ${new Date(rec.savedAt).toLocaleTimeString()}, ${Math.round(-(rec.data.player?.z ?? 0))}m along.` : "Nothing saved yet.";
+    if (!rec) { status.textContent = "Nothing saved yet."; return; }
+    const L = LEVELS[rec.data.travel?.level ?? "desert"];
+    const where = L?.kind === "path" ? `${Math.round(-(rec.data.player?.z ?? 0))}m along` : `in ${L?.name ?? "?"}`;
+    status.textContent = `Last saved ${new Date(rec.savedAt).toLocaleTimeString()}, ${where}.`;
   };
   on("game:saved", showStatus);
   on("game:loaded", showStatus);

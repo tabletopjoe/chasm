@@ -10,7 +10,8 @@
 //
 // A path level is streamed: only the chunks around her are built
 // (chunks.js). updateWorld() keeps them, and the sky and fog of whatever
-// zone she's in, up to date each frame.
+// zone she's in, up to date each frame. A hub (hub.js) is small and
+// built whole, with portal doors to other levels (portalAt()).
 // =====================================================================
 import * as THREE from "three";
 import { scene } from "../core/engine.js";
@@ -22,6 +23,7 @@ import { makeHeightField, makeGroundPainter } from "./terrain.js";
 import { makeSceneryKit } from "./scenery.js";
 import { makeZoneWeights, makePathX, mixNum, dominant } from "./zones.js";
 import { makeChunks } from "./chunks.js";
+import { buildHub } from "./hub.js";
 
 export const GRAVITY = 25; // world units / s², for her jumps and for falling debris
 const STREAM_BUDGET_MS = 4; // building time allowed per frame while she travels
@@ -41,16 +43,36 @@ export const world = {
   spawn: null,         // { x, z }
   chunks: null,        // the streaming chunk grid (chunks.js)
   pending: 0,          // chunk jobs still queued
+  portals: [],         // portal doors in this level (the hub's): { to, name, x, z, nx, nz, halfWidth, height, arrive }
   sky: null, sun: null, hemi: null, sunDir: null,
   envMap: null,        // the sky as a reflection map, for shiny materials
 };
 
-let weightsAt = null;
+// What the loaded level's kind does each frame and at its edges (set by
+// loadLevel): { update(dt, x, z, budgetMs), keepInBounds(pos, vel) }.
+let active = null;
+const brokenByLevel = new Map(); // level id → broken rock ids, so they stay gone if she comes back
 
-export function loadLevel(id) {
+// Take the current level down and free its GPU memory (geometry, materials
+// and their textures). Shared shapes are simply re-uploaded if used again.
+function unloadLevel() {
+  if (!world.root) return;
+  scene.remove(world.root);
+  world.root.traverse((o) => {
+    o.geometry?.dispose();
+    for (const m of [].concat(o.material ?? [])) { m.map?.dispose(); m.dispose(); }
+  });
+  world.root = null;
+}
+
+// Build level `id`. opts.doors: the hub's doors, [{ to, name, color }]
+// (game/travel.js decides which areas are open). Starting a level also
+// means clearing what belonged to the old one elsewhere (debris, enemies,
+// where she stands): game/travel.js does that round this.
+export function loadLevel(id, opts = {}) {
   const level = LEVELS[id];
   if (!level) throw new Error(`No level "${id}" in data/levels.js`);
-  if (world.root) scene.remove(world.root); // (old level's GPU resources aren't freed yet)
+  unloadLevel();
 
   const root = new THREE.Group();
   root.name = "level:" + id;
@@ -58,34 +80,76 @@ export function loadLevel(id) {
   // Fog fades distant things into the horizon colour, which sells the
   // depth — and hides where the streamed-in world stops.
   scene.fog = new THREE.Fog(0, 1, 2);
-
-  weightsAt = makeZoneWeights(level);
-  const pathX = makePathX(level);
-  const heightAt = makeHeightField(level, weightsAt, pathX);
+  if (!brokenByLevel.has(id)) brokenByLevel.set(id, new Set());
   Object.assign(world, {
     id, level, root, rand: mulberry32(level.seed),
-    heightAt, pathX,
+    heightAt: () => 0, pathX: () => 0,
     zoneWeights: new Float32Array(level.zones.length), zone: null,
-    colliders: [], rocks: [], broken: new Set(),
+    colliders: [], rocks: [], portals: [], broken: brokenByLevel.get(id),
     spawn: level.spawn,
   });
   Object.assign(world, buildSky(level, root));
-  world.envMap = buildEnvMap(world.sky);
-  const ctx = { level, heightAt, weightsAt, pathX, paint: makeGroundPainter(level, weightsAt) };
-  world.chunks = makeChunks(ctx, makeSceneryKit(level), world);
+  world.envMap ??= buildEnvMap(world.sky); // made once, from the first level: her armour keeps reflecting that sky
+
+  if (level.kind === "hub") active = startHub(level, root, opts.doors ?? []);
+  else active = startPath(level, root);
 
   updateWorld(0, level.spawn.x, level.spawn.z, Infinity); // build everything around spawn now
   emit("level:loaded", { id, level });
   return world;
 }
 
-// Each frame (main.js): blend the sky/fog/light for where she is, stream
-// chunks around her, and announce when she crosses into another zone.
+// A path level: zones blended along a valley, streamed in chunks.
+function startPath(level, root) {
+  const weightsAt = makeZoneWeights(level);
+  const pathX = makePathX(level);
+  const heightAt = makeHeightField(level, weightsAt, pathX);
+  Object.assign(world, { heightAt, pathX });
+  const ctx = { level, heightAt, weightsAt, pathX, paint: makeGroundPainter(level, weightsAt) };
+  world.chunks = makeChunks(ctx, makeSceneryKit(level), world);
+  const wLimit = new Float32Array(16);
+  return {
+    // Blend the sky/fog/light for where she is, stream chunks round her.
+    update(dt, x, z, budgetMs) {
+      const w = weightsAt(x, z, world.zoneWeights);
+      applyAtmosphere(world, scene.fog, w);
+      world.pending = world.chunks.update(x, z, scene.fog.far, budgetMs);
+    },
+    // Within the valley (she can go a zone's `bounds.margin` up its walls),
+    // between the closed ends, and under the height limit.
+    keepInBounds(pos, vel) {
+      const w = weightsAt(pos.x, pos.z, wLimit);
+      const reach = mixNum(w, level.zones, (Z) => Z.halfWidth + Z.bounds.margin);
+      const cx = world.pathX(pos.z);
+      if (Math.abs(pos.x - cx) > reach) {
+        pos.x = cx + Math.sign(pos.x - cx) * reach;
+        if ((pos.x - cx) * vel.x > 0) vel.x = 0;
+      }
+      const zMax = level.path.start.z + level.path.start.ramp * 0.3, zMin = -(level.path.end.at + level.path.end.ramp * 0.3);
+      if (pos.z > zMax) { pos.z = zMax; vel.z = Math.min(vel.z, 0); }
+      if (pos.z < zMin) { pos.z = zMin; vel.z = Math.max(vel.z, 0); }
+      const ceiling = Math.max(mixNum(w, level.zones, (Z) => Z.bounds.ceiling), world.heightAt(pos.x, pos.z) + 40);
+      if (pos.y > ceiling) { pos.y = ceiling; vel.y = Math.min(vel.y, 0); }
+    },
+  };
+}
+
+// The hub: one small built space (hub.js), always the same air.
+function startHub(level, root, doors) {
+  const hub = buildHub(level, root, doors);
+  Object.assign(world, { heightAt: hub.heightAt, colliders: hub.colliders, portals: hub.portals, chunks: null, pending: 0 });
+  world.zoneWeights[0] = 1;
+  return {
+    update(dt) { applyAtmosphere(world, scene.fog, world.zoneWeights); hub.update(dt); },
+    keepInBounds: hub.keepInBounds,
+  };
+}
+
+// Each frame (main.js): keep the level up to date round her (sky, fog,
+// streaming, animation), and announce when she crosses into another zone.
 export function updateWorld(dt, x, z, budgetMs = STREAM_BUDGET_MS) {
-  const w = weightsAt(x, z, world.zoneWeights);
-  applyAtmosphere(world, scene.fog, w);
-  world.pending = world.chunks.update(x, z, scene.fog.far, budgetMs);
-  const zone = world.level.zones[dominant(w)];
+  active.update(dt, x, z, budgetMs);
+  const zone = world.level.zones[dominant(world.zoneWeights)];
   if (zone !== world.zone) {
     const from = world.zone;
     world.zone = zone;
@@ -93,22 +157,18 @@ export function updateWorld(dt, x, z, budgetMs = STREAM_BUDGET_MS) {
   }
 }
 
-// Keep a position inside the level: within the valley (she can go a
-// zone's `bounds.margin` up its walls), between the closed ends, and
-// under the height limit. Cancels velocity pushing outward.
-const wLimit = new Float32Array(16);
-export function keepInBounds(pos, vel) {
-  const { level } = world;
-  const w = weightsAt(pos.x, pos.z, wLimit);
-  const reach = mixNum(w, level.zones, (Z) => Z.halfWidth + Z.bounds.margin);
-  const cx = world.pathX(pos.z);
-  if (Math.abs(pos.x - cx) > reach) {
-    pos.x = cx + Math.sign(pos.x - cx) * reach;
-    if ((pos.x - cx) * vel.x > 0) vel.x = 0;
+// The portal door she's stepping through, if any: inside the door's
+// opening and within half a stride of its surface.
+export function portalAt(pos) {
+  for (const p of world.portals) {
+    const dx = pos.x - p.x, dz = pos.z - p.z;
+    const depth = dx * p.nx + dz * p.nz;          // in front (+) / behind (−) the surface
+    const side = dx * p.nz - dz * p.nx;           // along the door's width
+    if (Math.abs(depth) < 0.5 && Math.abs(side) < p.halfWidth - 0.2 && pos.y < p.height - 0.5) return p;
   }
-  const zMax = level.path.start.z + level.path.start.ramp * 0.3, zMin = -(level.path.end.at + level.path.end.ramp * 0.3);
-  if (pos.z > zMax) { pos.z = zMax; vel.z = Math.min(vel.z, 0); }
-  if (pos.z < zMin) { pos.z = zMin; vel.z = Math.max(vel.z, 0); }
-  const ceiling = Math.max(mixNum(w, level.zones, (Z) => Z.bounds.ceiling), world.heightAt(pos.x, pos.z) + 40);
-  if (pos.y > ceiling) { pos.y = ceiling; vel.y = Math.min(vel.y, 0); }
+  return null;
 }
+
+// Keep a position inside the level (cancels velocity pushing outward):
+// invisible walls at its edges and a height limit.
+export function keepInBounds(pos, vel) { active.keepInBounds(pos, vel); }

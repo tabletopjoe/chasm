@@ -14,6 +14,9 @@
 //   player:moved   { pos }         she was put somewhere new (not by walking/flying), e.g. back to the start
 //   zone:entered   { zone, from }  she crossed into another zone of a path level (zone data from data/levels.js)
 //   panel:changed  { panel }       a side panel opened (1, 2 …) or all closed (0)
+//   travel:leaving { to }          she's about to change level (the screen fades out; game/travel.js)
+//   travel:arrived { id, name }    she's in the new level (fade back in)
+//   portal:unlocked { id }         an area's portal opened: it's in the portal menu and has a hub door
 // =====================================================================
 const listeners = new Map(); // name → Set of handlers
 

@@ -6,6 +6,9 @@
 //
 //   registerSaver("player", { save: () => ({ … }), load: (data) => { … } })
 //
+// Optional `missing`: data to load when a save has nothing for this saver
+// (it was made before the saver existed).
+//
 // saveGame() asks every saver for its data and stores it all as one
 // record; loadGame() hands each saver back its part. A saver's data must
 // be plain JSON (numbers, strings, arrays, objects). Story flags, quests
@@ -44,7 +47,10 @@ export function saveGame() {
 // no save to load.
 export function loadGame(rec = readSave()) {
   if (!rec) return false;
-  for (const [name, s] of savers) if (rec.data[name] !== undefined) s.load(rec.data[name]);
+  for (const [name, s] of savers) {
+    const data = rec.data[name] ?? s.missing; // `missing`: what to load from a save made before this saver existed
+    if (data !== undefined) s.load(data);
+  }
   emit("game:loaded", { savedAt: rec.savedAt });
   return true;
 }

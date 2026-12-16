@@ -22,7 +22,8 @@ js/data/              content as plain data: no Three.js objects, no logic
   levels.js           level definitions
   actors.js           enemy types (placeholder rock creatures)
 js/world/             the place she's in
-  world.js            `world` state, loadLevel(id), updateWorld() (per frame), keepInBounds()
+  world.js            `world` state, loadLevel(id) (unloads the old one), updateWorld() (per frame), keepInBounds(), portalAt()
+  hub.js              the hub level kind: grey round floor, a portal door per unlocked area
   zones.js            zone weights along a path level, the valley's centre line
   chunks.js           streams ground + scenery in chunks around her (LOD by distance, nothing past the fog)
   terrain.js          height field, ground colours, one chunk's mesh
@@ -47,7 +48,9 @@ js/combat/            her abilities
   beam.js orb.js aim.js   energy casts
   wave.js             charged wave: the ripple a charged slash sends out (draws with trails.js)
   impact.js           Q held: her body cuts what it touches; with boost, a rocket spear (energy per contact)
-js/ui/                DOM screens: panels (menus + overlay), preview, hud
+js/game/              ties the lower layers together for whole-game actions
+  travel.js           changing level: portal menu + hub doors, unlocked portals, arrival spot, fade events, saving which level
+js/ui/                DOM screens: panels (menus + overlay, portals P), preview, hud
 ```
 
 ## Rules (keep these and the structure keeps holding)
@@ -58,6 +61,8 @@ js/ui/                DOM screens: panels (menus + overlay), preview, hud
    and `combat` → core, world, fx, and each other only where they meet:
    combat reads her `character`, `stats`, `config` and (for impact.js) `player` movement; posing
    (`player/animate.js`) reads combat state; controls call `combat.js`.
+   `game` → everything below it (not `ui`); it's where a level change
+   reaches across world, actors, player and combat at once.
    Within combat, ability modules (combo, beam, orb) don't import each
    other; `combat.js` holds the rules between them. `ui` can read anything,
    but nothing outside `ui` imports it except `main.js`.
@@ -96,14 +101,28 @@ reshaping what's here:
 | System | Home | Notes |
 |---|---|---|
 | Game states (title, playing, paused, dialogue, cutscene) | `core/state.js` + `main.js` | `frame()` picks which updates run per state; input gating via `input.enabled` |
-| Level switching / transitions | `world/world.js` | `loadLevel` exists; needs unload (dispose GPU resources, clear debris) and respawn |
+| Level switching / transitions | `game/travel.js` + `world/world.js` (built) | `travelTo(id)`: fade, `loadLevel` (frees the old level), clear debris, enemies, arrival spot, save. Hub doors from levels' `portal` data; story opens areas with `unlockPortal(id)` |
 | Story flags, quests | `story/` + `data/quests.js` | flags in one saved object; quests listen to events |
 | Dialogue | `data/dialogue/` + `ui/dialogue.js` | data-driven lines and choices; sets flags |
 | NPCs, enemies | `actors/` + `data/actors.js` (placeholders built) | enemies are made of ordinary destructible rocks moved each frame, so every attack already hits them; next: noticing her, attacks, health / hit reactions, streaming them with chunks |
-| Save / load | `core/save.js` (built) | systems call `registerSaver(name, { save, load })` from `main.js`; so far only `player` (position, view, flying). Story flags, broken rocks, level id go here next |
+| Save / load | `core/save.js` (built) | systems call `registerSaver(name, { save, load })` from `main.js`; so far only `player` (position, view, flying). `travel` (level id, unlocked portals) is registered before `player`. Story flags and broken rocks go here next |
 | Accounts, cloud saves | `core/save.js` storage + a small backend | long-term plan: log in and resume anywhere. Savers already produce plain JSON, so only where `save.js` reads/writes changes (localStorage → the player's account); a server and hosting come with it |
 | Audio | `core/audio.js` | triggered from events |
 | Assets (models, textures) | `assets/` + a loader in `core/` | when procedural art isn't enough |
+
+## Level kinds and travel
+
+`loadLevel` builds by `kind`: `"path"` (below) or `"hub"` (`world/hub.js`).
+Each kind supplies the ground (`heightAt`), solid things, how to keep her
+in bounds, and a per-frame update; everything else (sky, fog, light, the
+`world` object) is shared. The hub has one zone so the sky code is the same.
+
+The hub is always reachable from the portal menu (P). Any level with a
+`portal` entry gets a menu entry and a hub door once unlocked. Walking
+through a door (`portalAt`, checked by `updateTravel` each frame) travels.
+Coming into the hub from an area puts her in front of that area's door.
+Broken rocks are remembered per level for the session (not saved yet);
+enemies respawn on each visit.
 
 ## Big levels: zones and streaming
 
@@ -127,7 +146,7 @@ reloads.
 
 ## The frame, in order (see `main.js`)
 
-1. move the player → place her mesh → move enemies
+1. move the player → place her mesh → portal doors (travel) → move enemies
 2. advance the combo, stats, sword glow
 3. pose her (`animateCharacter`)
 4. abilities (trails, beam, orbs, slash hits), then destruction, explosions, particles, effects light

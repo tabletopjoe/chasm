@@ -250,6 +250,12 @@ function shatter(obj, at, R) {
   emitPuffs(centre, Math.round(4 + r * 3), r * 0.6, DUST_RGB, 0.5, 0.8, 3);
 }
 
+// A new level is loading: the old level's debris went with its root group,
+// so forget about it here too.
+export function clearDestruction() {
+  pieces.length = 0; hotMats.length = 0; smolders.length = 0;
+}
+
 // -- Each frame: loose pieces, cooling lava, smoke. --
 export function updateDestruction(dt) {
   const { heightAt, colliders } = world;

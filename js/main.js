@@ -24,6 +24,7 @@ import { placeCharacter, updateCamera, boostFraction } from "./player/camera.js"
 import { updateStats } from "./player/stats.js";
 import { initControls } from "./player/controls.js";
 import * as combat from "./combat/combat.js";
+import { travelTo, updateTravel, saveTravel, loadTravel } from "./game/travel.js";
 import { buildSword, addSwordGlow } from "./combat/sword.js";
 import { makeOrb, updateExplosions } from "./combat/orb.js";
 import { initPanels, togglePanel } from "./ui/panels.js";
@@ -31,6 +32,8 @@ import { initPreview, renderPreview } from "./ui/preview.js";
 import { updateHud, updateGauges } from "./ui/hud.js";
 
 // ---- Build the world and the player. ----
+// Always starts in the homeland (her armour's reflections come from its
+// sky); a save made somewhere else moves her there just below.
 loadLevel("desert");
 spawnEnemies(world.level);
 buildCharacter(world.envMap, buildSword);
@@ -44,6 +47,7 @@ spawnPlayer();
 const buildAroundHer = () => updateWorld(0, player.pos.x, player.pos.z, Infinity);
 on("game:loaded", buildAroundHer);
 on("player:moved", buildAroundHer);
+registerSaver("travel", { save: saveTravel, load: loadTravel, missing: {} }); // first: which level, before where in it
 registerSaver("player", { save: savePlayer, load: loadPlayer });
 loadGame();
 startAutosave();
@@ -64,6 +68,7 @@ function frame() {
   updateMovement(dt);
   const boostFrac = boostFraction();
   placeCharacter();
+  updateTravel(dt);              // stepped through a portal door?
   updateEnemies(dt, player.pos); // before the attacks, so hits test where they are now
   combat.updateAttacks(dt);
   updateStats(dt);
@@ -103,7 +108,7 @@ frame();
 
 // Debug handle: poke at the game from the browser console, e.g. chasm.pose or chasm.player.pos
 window.chasm = {
-  togglePanel, settings, player, pose, camera, scene, renderer, world,
+  togglePanel, settings, player, pose, camera, scene, renderer, world, travelTo,
   get joints() { return character.joints; }, get rig() { return character.rig; }, get playerMesh() { return character.mesh; },
   setView: (y, p) => { look.yaw = y; look.pitch = p; },
 };

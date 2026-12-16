@@ -15,7 +15,7 @@
       F (hold, while flying): boost &nbsp;·&nbsp;
       V: toggle camera &nbsp;·&nbsp; Esc: release mouse<br />
       Hold Q: crystal body (with F boost: rocket spear) &nbsp;·&nbsp; Left-click: slash (hold Q: energy slash) &nbsp;·&nbsp; Right-click (hold): energy beam (hold Q: charge an energy orb, release to throw, or press 1–4 for a charged wave)<br />
-      1–4: each slash on its own &nbsp;·&nbsp; R: switch grip &nbsp;·&nbsp; M: menu &nbsp;·&nbsp; C: character
+      1–4: each slash on its own &nbsp;·&nbsp; R: switch grip &nbsp;·&nbsp; M: menu &nbsp;·&nbsp; C: character &nbsp;·&nbsp; P: portals
     </div>
   </div>
 
@@ -34,6 +34,13 @@
         <path d="M12 11.5c-3.6 0-6.5 2.4-6.5 5.5V21h13v-4c0-3.1-2.9-5.5-6.5-5.5z" />
       </svg>
       <span class="num">C</span>
+    </button>
+    <button type="button" data-panel="3" title="Portals: fast travel (key P)" aria-pressed="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+        <path d="M6 21V10a6 6 0 0 1 12 0v11" /><path d="M3.5 21h17" />
+        <ellipse cx="12" cy="14" rx="2.6" ry="4.2" fill="currentColor" stroke="none" opacity="0.55" />
+      </svg>
+      <span class="num">P</span>
     </button>
   </nav>
 
@@ -57,7 +64,7 @@
         <dt>Shift</dt><dd>sink / land</dd>
         <dt>F</dt><dd>boost (while flying)</dd>
         <dt>V</dt><dd>camera: behind / first-person</dd>
-        <dt>1 / 2</dt><dd>menu / character</dd>
+        <dt>M / C / P</dt><dd>menu / character / portals</dd>
         <dt>Esc</dt><dd>release mouse · close panel</dd>
       </dl>
     </section>
@@ -93,7 +100,14 @@
     <section><h3>Weapons</h3><dl><dt>Crystal sword</dt><dd>left-click: 4-hit combo (click again mid-slash to chain); hold the spin slash for a tornado</dd><dt>Grip</dt><dd>R: standard / dagger (underhand) &mdash; each grip has its own 4-slash combo</dd></dl></section>
     <section><h3>Spells</h3><p class="soon">Coming soon</p></section>
   </aside>
+  <!-- Panel 3: portals (fast travel). The list is filled in by ui/panels.js. -->
+  <aside class="panel" id="panel-3" aria-label="Portals">
+    <header><h2>Portals</h2><p>Step through to travel. The Hub is always open; every area you open gets a door there.</p></header>
+    <section><h3>Go to</h3><div id="portal-list"></div></section>
+  </aside>
   <div id="crosshair"></div>
+  <div id="fade"></div>
+  <div id="place-name"></div>
   <div id="hud"></div>
   <div id="gauges">
     <div class="col"><span class="label" title="Crystal energy (placeholder name)">✦</span><div id="crystal-bar" class="gauge" title="Crystal energy"><i></i></div></div>

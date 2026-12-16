@@ -7,6 +7,8 @@
 //   "path"    a long, broad valley she travels along, through a run of
 //             zones that blend into one another
 //   "guided"  a narrower story area that leads her along (none yet)
+//   "hub"     a small built space with a portal door to every unlocked
+//             area (world/hub.js); always reachable from the portal menu
 //
 // Positions are in world units: x to the right of the spawn view, z
 // toward the camera (she starts facing -z, which is "forward" along a
@@ -18,8 +20,10 @@
 // and not at all past the fog (world/chunks.js). Scenery is built per
 // chunk too. So a level can be as long as you like.
 //
-// To add a level: add an entry here, then load it with loadLevel("id")
-// (world/world.js).
+// To add a level: add an entry here. Give it a `portal` and it gets a
+// door in the hub and a place in the portal menu (P) once it's unlocked:
+//   portal: { name, color, unlocked }   unlocked: true = open from the start;
+//   otherwise the story opens it with unlockPortal("id") (game/travel.js).
 //
 // Scatter is random but repeatable: everything comes from the level's
 // `seed`, so a level looks the same every time it loads.
@@ -35,6 +39,7 @@ export const LEVELS = {
     kind: "path",
     seed: 1337,                       // drives all of its random scenery
     spawn: { x: 0, z: 0 },            // where she starts, on the ground
+    portal: { name: "Homeland", color: 0xff8a4a, unlocked: true },  // her hub door glows sunset orange
 
     // The valley's centre line wanders left and right as it goes: a sum of
     // sine waves, [amplitude, wavelength] each. It's always at x = 0 at the
@@ -194,5 +199,39 @@ export const LEVELS = {
         rockColors: [0x6a6662, 0x7c7670, 0x585452, 0x8a847c],
       },
     ],
+  },
+
+  // The hub: a plain grey round floor in a grey void, with a ring of portal
+  // doors, one per unlocked area (they're made from the levels' `portal`
+  // entries, so there's nothing to list here). Bare on purpose: a place to
+  // build on. She arrives at `spawn`, or in front of the door of the
+  // place she came from.
+  hub: {
+    name: "The Hub",
+    description: "A quiet grey place between places. Every portal she has opened has a door here.",
+    kind: "hub",
+    seed: 7,
+    spawn: { x: 0, z: 14 },
+    sunDir: [0.35, 0.9, 0.25],        // high overhead: short, soft shadows
+    floor: {
+      radius: 64,                     // the round floor; she can't go past its edge
+      color: 0x8c8d92, centre: 0x9c9da2, lines: 0x74757b,
+      rings: 8,                       // faint rings every this many units, and spokes, drawn on it
+      spokes: 16,
+    },
+    ceiling: 60,                      // height limit
+    doors: {
+      distance: 30,                   // from the centre
+      spread: 0.42,                   // radians between neighbouring doors round the ring
+      width: 4, height: 7,
+      frame: 0x5c5d63,
+    },
+    // One zone, so the sky / fog / light code is the same as for a path level.
+    zones: [{
+      id: "hub", name: "The Hub",
+      sky: { zenith: 0x3c3e46, mid: 0x6a6c74, horizon: 0x9a9ca3, glow: 0xc8c8cc },
+      fog: { near: 60, far: 260 },
+      light: { sky: 0xe6e8f0, ground: 0x55565c, fill: 1.3, sun: 0xffffff, sunPower: 1.6 },
+    }],
   },
 };

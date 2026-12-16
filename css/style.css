@@ -93,3 +93,29 @@ canvas { display: block; }
 #preview span { position: absolute; left: 10px; bottom: 8px; font-size: 11px; color: rgba(255, 255, 255, 0.75); text-shadow: 0 1px 2px #000; }
 .swatches { display: flex; gap: 6px; margin-top: 8px; }
 .swatches i { flex: 1; height: 22px; border-radius: 4px; border: 1px solid rgba(255, 255, 255, 0.25); }
+
+/* ---- Portals panel: one card-row per destination. ---- */
+#portal-list { display: flex; flex-direction: column; gap: 8px; }
+#portal-list button {
+  display: flex; gap: 10px; align-items: flex-start; text-align: left; width: 100%; padding: 10px; cursor: pointer;
+  border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.25); background: rgba(255, 255, 255, 0.08); color: #fff; font: inherit;
+}
+#portal-list button:hover { background: rgba(255, 255, 255, 0.18); border-color: rgba(255, 255, 255, 0.6); }
+#portal-list .dot { flex: none; width: 12px; height: 18px; margin-top: 2px; border-radius: 6px 6px 2px 2px; box-shadow: 0 0 8px currentColor; background: currentColor; }
+#portal-list b { display: block; font-size: 13px; }
+#portal-list small { display: block; color: rgba(255, 255, 255, 0.6); font-size: 11.5px; margin-top: 2px; }
+#portal-list .here { margin-left: 6px; padding: 1px 5px; border-radius: 4px; font: 600 9px/1.4 system-ui, sans-serif; letter-spacing: 0.1em; text-transform: uppercase; background: rgba(255, 255, 255, 0.85); color: #3a0d18; }
+
+/* ---- Travel fade: black over everything while the level swaps, then the
+   new place's name, fading away. (Fade time matches FADE_MS in game/travel.js.) ---- */
+#fade {
+  position: fixed; inset: 0; z-index: 12; pointer-events: none; display: flex; align-items: center; justify-content: center;
+  background: #000; opacity: 0; transition: opacity 0.28s ease;
+}
+#fade.on { opacity: 1; }
+#place-name {
+  position: fixed; left: 0; right: 0; top: 30%; z-index: 13; pointer-events: none; text-align: center; color: #fff; opacity: 0;
+  font: 300 26px/1 system-ui, sans-serif; letter-spacing: 0.4em; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.8);
+  transition: opacity 1.2s ease;
+}
+#place-name.show { opacity: 0.9; transition: opacity 0.4s ease; }
