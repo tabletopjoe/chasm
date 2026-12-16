@@ -11,7 +11,8 @@
 // A path level is streamed: only the chunks around her are built
 // (chunks.js). updateWorld() keeps them, and the sky and fog of whatever
 // zone she's in, up to date each frame. A hub (hub.js) is small and
-// built whole, with portal doors to other levels (portalAt()).
+// built whole, with portal doors to other levels (portalAt()). An ocean
+// (ocean.js) is open water whose surface is the ground.
 // =====================================================================
 import * as THREE from "three";
 import { scene } from "../core/engine.js";
@@ -24,6 +25,7 @@ import { makeSceneryKit } from "./scenery.js";
 import { makeZoneWeights, makePathX, mixNum, dominant } from "./zones.js";
 import { makeChunks } from "./chunks.js";
 import { buildHub } from "./hub.js";
+import { buildOcean } from "./ocean.js";
 
 export const GRAVITY = 25; // world units / s², for her jumps and for falling debris
 const STREAM_BUDGET_MS = 4; // building time allowed per frame while she travels
@@ -92,6 +94,7 @@ export function loadLevel(id, opts = {}) {
   world.envMap ??= buildEnvMap(world.sky); // made once, from the first level: her armour keeps reflecting that sky
 
   if (level.kind === "hub") active = startHub(level, root, opts.doors ?? []);
+  else if (level.kind === "ocean") active = startOcean(level, root);
   else active = startPath(level, root);
 
   updateWorld(0, level.spawn.x, level.spawn.z, Infinity); // build everything around spawn now
@@ -142,6 +145,18 @@ function startHub(level, root, doors) {
   return {
     update(dt) { applyAtmosphere(world, scene.fog, world.zoneWeights); hub.update(dt); },
     keepInBounds: hub.keepInBounds,
+  };
+}
+
+// The ocean: open water (ocean.js) under one sky. The ground is the
+// water's surface, waves and all.
+function startOcean(level, root) {
+  const sea = buildOcean(level, root, world);
+  Object.assign(world, { heightAt: sea.heightAt, chunks: null, pending: 0 });
+  world.zoneWeights[0] = 1;
+  return {
+    update(dt, x, z) { applyAtmosphere(world, scene.fog, world.zoneWeights); sea.update(dt, x, z); },
+    keepInBounds: sea.keepInBounds,
   };
 }
 

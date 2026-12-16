@@ -7,6 +7,8 @@
 //   "path"    a long, broad valley she travels along, through a run of
 //             zones that blend into one another
 //   "guided"  a narrower story area that leads her along (none yet)
+//   "ocean"   open water to the horizon; its surface is the ground, so
+//             she stands and lands on the swell (world/ocean.js)
 //   "hub"     a small built space with a portal door to every unlocked
 //             area (world/hub.js); always reachable from the portal menu
 //
@@ -232,6 +234,51 @@ export const LEVELS = {
       sky: { zenith: 0x3c3e46, mid: 0x6a6c74, horizon: 0x9a9ca3, glow: 0xc8c8cc },
       fog: { near: 60, far: 260 },
       light: { sky: 0xe6e8f0, ground: 0x55565c, fill: 1.3, sun: 0xffffff, sunPower: 1.6 },
+    }],
+  },
+
+  // The open sea: a small round patch of ocean under a clear afternoon sky,
+  // no land yet. For working out the water and the air out here.
+  ocean: {
+    name: "Open Sea",
+    description: "Open water under a clear sky, as far as she can see. No land in sight yet.",
+    kind: "ocean",
+    seed: 21,
+    spawn: { x: 0, z: 0 },
+    portal: { name: "Open Sea", color: 0x3fb0e0, unlocked: true },   // open from the start, for now
+    sunDir: [-0.35, 0.22, -1],        // fairly low, ahead: a long glittering path on the water
+    bounds: { radius: 450, ceiling: 160 },  // how far from spawn she can go; height limit
+
+    // The swell: up to 8 waves added together, each rolling its own way.
+    //   amp     height either side of sea level
+    //   length  crest to crest
+    //   dir     the way it rolls, in degrees: 0 = toward -z (ahead), 90 = toward +x
+    //   speed   × the natural speed for that length (longer waves are faster)
+    //   sharp   0 = smooth rolling sine; higher = peaked crests and flat
+    //           troughs (choppy). Around 0.5–2.
+    // Uneven lengths and spread-out directions keep it from looking like a
+    // grid; keep each length long next to its amp × (1 + sharp) or the
+    // crests get too steep.
+    water: {
+      level: 0,
+      waves: [
+        { amp: 1.1, length: 74, dir: 12, sharp: 0.8 },
+        { amp: 0.7, length: 43, dir: -31, sharp: 1.2 },
+        { amp: 0.45, length: 29, dir: 47, sharp: 1.4 },
+        { amp: 0.28, length: 19.3, dir: -68, sharp: 1.5 },
+        { amp: 0.17, length: 12.7, dir: 101, sharp: 1.5 },
+        { amp: 0.1, length: 8.3, dir: -12, sharp: 1.2 },
+        { amp: 0.06, length: 5.9, dir: 163, sharp: 1 },
+      ],
+      ripples: 1,                     // fine sparkle near her (light only, no height); 0 = glassy
+      deep: 0x06243a, shallow: 0x177186, foam: 0xdfeef2,
+    },
+
+    zones: [{
+      id: "sea", name: "Open sea",
+      sky: { zenith: 0x1f4f92, mid: 0x5d93c6, horizon: 0xbcd6e4, glow: 0xffe4b0 },
+      fog: { near: 140, far: 820 },   // a soft haze where sea meets sky
+      light: { sky: 0xcfe2ff, ground: 0x1d4a64, fill: 1.1, sun: 0xfff0d8, sunPower: 2.8 },
     }],
   },
 };

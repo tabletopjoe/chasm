@@ -24,6 +24,7 @@ js/data/              content as plain data: no Three.js objects, no logic
 js/world/             the place she's in
   world.js            `world` state, loadLevel(id) (unloads the old one), updateWorld() (per frame), keepInBounds(), portalAt()
   hub.js              the hub level kind: grey round floor, a portal door per unlocked area
+  ocean.js            the ocean level kind: open water following her; its waves are the ground
   zones.js            zone weights along a path level, the valley's centre line
   chunks.js           streams ground + scenery in chunks around her (LOD by distance, nothing past the fog)
   terrain.js          height field, ground colours, one chunk's mesh
@@ -112,10 +113,12 @@ reshaping what's here:
 
 ## Level kinds and travel
 
-`loadLevel` builds by `kind`: `"path"` (below) or `"hub"` (`world/hub.js`).
+`loadLevel` builds by `kind`: `"path"` (below), `"hub"` (`world/hub.js`) or
+`"ocean"` (`world/ocean.js`: one wave sum drives both the water shader and
+`heightAt`, so she stands on the swell and never goes under).
 Each kind supplies the ground (`heightAt`), solid things, how to keep her
 in bounds, and a per-frame update; everything else (sky, fog, light, the
-`world` object) is shared. The hub has one zone so the sky code is the same.
+`world` object) is shared. The hub and ocean have one zone each so the sky code is the same.
 
 The hub is always reachable from the portal menu (P). Any level with a
 `portal` entry gets a menu entry and a hub door once unlocked. Walking
