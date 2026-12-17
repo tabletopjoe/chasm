@@ -12,14 +12,31 @@
 // (no height), for sparkle.
 //
 // The water is one big square that follows her (snapped to a grid so the
-// waves don't slide), reaching past the fog, so it looks endless.
+// waves don't slide), reaching past the fog, so it looks endless — and
+// with no `bounds.radius` it IS endless: she can fly on for ever.
+//
+// Far from the start, world coordinates get big, and the GPU's 32-bit
+// floats can't hold big numbers finely enough to place a ripple (they'd
+// shimmer and smear tens of km out). So the shader never sees a world
+// position: it works in the water square's own small coordinates, and
+// each frame JS (in 64-bit) works out where every wave is in its cycle at
+// the square's centre (`phase`), and where the camera is from that centre
+// (`eye`). The waves come out the same, at any distance.
 // =====================================================================
 import * as THREE from "three";
+import { camera } from "../core/engine.js";
 
 const SIZE = 2000, SEGS = 200;     // the water square: units across, cells across
 const SNAP = SIZE / SEGS;          // it moves in whole cells
 const G = 9.8;                     // for wave speed: long waves travel faster, like real swell
 const MAX_WAVES = 8;
+const TAU = Math.PI * 2;
+// The fine ripples (light only): a fan of short waves in many directions,
+// golden-angle apart so no two are alike, 9 … ~1.2 units long.
+const RIPPLES = Array.from({ length: 7 }, (_, i) => {
+  const a = i * 2.39996 + 0.7, k = TAU / (9 * 0.72 ** i);
+  return { dx: Math.cos(a), dz: Math.sin(a), k, w: Math.sqrt(G * k), start: i * 1.7 };
+});
 
 // The level's waves as numbers the shader and heightAt share:
 // direction (unit x, z), k = 2π / length, amplitude, ω = angular speed.
@@ -47,63 +64,60 @@ function waveShape(ph, sharp) {
   return sharp > 0 ? 2 * Math.exp(sharp * (s - 1)) - 1 : s;
 }
 
+// Positions here are the water square's own (centred on it, small);
+// `phase` is each wave's phase at the square's centre right now.
 const vertexShader = /* glsl */ `
-  uniform float time, seaLevel;
+  uniform float seaLevel;
   uniform vec4 waves[${MAX_WAVES}];   // (dir x, dir z, k, amplitude)
-  uniform float omega[${MAX_WAVES}], sharp[${MAX_WAVES}];
-  varying vec3 vWorld;
+  uniform float phase[${MAX_WAVES}], sharp[${MAX_WAVES}];
+  varying vec3 vLocal;
   #include <fog_pars_vertex>
   ${WAVE_GLSL}
   void main() {
-    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vec2 p = position.xz;
     float h = 0.0;
     for (int i = 0; i < ${MAX_WAVES}; i++) {
       vec4 w = waves[i];
-      h += w.w * waveShape(dot(w.xy, wp.xz) * w.z - time * omega[i], sharp[i]).x;
+      h += w.w * waveShape(dot(w.xy, p) * w.z + phase[i], sharp[i]).x;
     }
-    wp.y = seaLevel + h;
-    vWorld = wp.xyz;
-    vec4 mvPosition = viewMatrix * wp;
+    vLocal = vec3(p.x, seaLevel + h, p.y);
+    vec4 mvPosition = modelViewMatrix * vec4(vLocal, 1.0);
     gl_Position = projectionMatrix * mvPosition;
     #include <fog_vertex>
   }`;
 
 const fragmentShader = /* glsl */ `
-  uniform float time, seaLevel, ampSum, ripples;
+  uniform float seaLevel, ampSum, ripples;
   uniform vec4 waves[${MAX_WAVES}];
-  uniform float omega[${MAX_WAVES}], sharp[${MAX_WAVES}];
+  uniform float phase[${MAX_WAVES}], sharp[${MAX_WAVES}];
+  uniform vec4 rip[${RIPPLES.length}];  // the fine ripples: (dir x, dir z, k, phase at the centre)
+  uniform vec3 eye;                    // the camera, from the square's centre
   uniform vec3 deep, shallow, foam, zenith, horizon, sunDir, sunColor;
-  varying vec3 vWorld;
+  varying vec3 vLocal;
   #include <fog_pars_fragment>
   ${WAVE_GLSL}
 
   void main() {
-    vec2 p = vWorld.xz;
+    vec2 p = vLocal.xz;
     // Height and slope of the swell here (the slope gives the normal).
     float h = 0.0; vec2 slope = vec2(0.0);
     for (int i = 0; i < ${MAX_WAVES}; i++) {
       vec4 w = waves[i];
-      float ph = dot(w.xy, p) * w.z - time * omega[i];
+      float ph = dot(w.xy, p) * w.z + phase[i];
       vec2 sh = waveShape(ph, sharp[i]);
       h += w.w * sh.x;
       slope += w.xy * (w.w * w.z * sh.y);
     }
-    // Fine ripples: light only, a fan of short waves in many directions,
-    // faded out with distance so they don't shimmer.
-    float dist = length(cameraPosition - vWorld);
+    // Fine ripples: light only, faded out with distance so they don't shimmer.
+    float dist = length(eye - vLocal);
     float near = ripples * (1.0 - smoothstep(25.0, 260.0, dist));
-    for (int i = 0; i < 7; i++) {
-      float fi = float(i);
-      float a = fi * 2.39996 + 0.7;                  // golden-angle spread: no two alike
-      float len = 9.0 * pow(0.72, fi);               // 9 … ~1.2 units
-      float k = 6.2832 / len;
-      vec2 d = vec2(cos(a), sin(a));
-      float ph = dot(d, p) * k - time * sqrt(9.8 * k) + fi * 1.7;
-      slope += near * d * (0.05 * cos(ph));
+    for (int i = 0; i < ${RIPPLES.length}; i++) {
+      vec4 r = rip[i];
+      slope += near * r.xy * (0.05 * cos(dot(r.xy, p) * r.z + r.w));
     }
     vec3 n = normalize(vec3(-slope.x, 1.0, -slope.y));
 
-    vec3 V = normalize(cameraPosition - vWorld);
+    vec3 V = (eye - vLocal) / dist;
     float fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(n, V), 0.0), 5.0);
     vec3 R = reflect(-V, n);
     vec3 sky = mix(horizon, zenith, smoothstep(0.0, 0.6, max(R.y, 0.0)));
@@ -135,10 +149,11 @@ export function buildOcean(level, root, { sky, sun, sunDir }) {
   const skyU = sky.material.uniforms;
   const uniforms = {
     ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
-    time: { value: 0 },
     seaLevel: { value: W.level },
     waves: { value: waves.map((w) => new THREE.Vector4(w.dx, w.dz, w.k, w.amp)).concat(Array.from({ length: MAX_WAVES - waves.length }, () => new THREE.Vector4())) },
-    omega: { value: waves.map((w) => w.w).concat(Array(MAX_WAVES - waves.length).fill(0)) },
+    phase: { value: new Array(MAX_WAVES).fill(0) },
+    rip: { value: RIPPLES.map((r) => new THREE.Vector4(r.dx, r.dz, r.k, 0)) },
+    eye: { value: new THREE.Vector3() },
     sharp: { value: waves.map((w) => w.sharp).concat(Array(MAX_WAVES - waves.length).fill(0)) },
     ampSum: { value: waves.reduce((s, w) => s + w.amp, 0) || 1 },
     ripples: { value: W.ripples ?? 1 },
@@ -165,12 +180,19 @@ export function buildOcean(level, root, { sky, sun, sunDir }) {
   };
 
   const { radius, ceiling } = level.bounds;
+  // Where wave `w` is in its cycle at (x, z) now, wrapped to 0…2π (done in
+  // 64-bit, so it stays exact however far out she is).
+  const phaseAt = (w, x, z, start = 0) => {
+    const ph = (w.dx * x + w.dz * z) * w.k - t * w.w + start;
+    return ph - Math.floor(ph / TAU) * TAU;
+  };
   return {
     heightAt,
-    // A round patch of sea she can't leave, and a height limit.
+    // A height limit, and (if the level has a `bounds.radius`) a round
+    // patch of sea she can't leave. Without one, the sea is endless.
     keepInBounds(pos, vel) {
-      const d = Math.hypot(pos.x - level.spawn.x, pos.z - level.spawn.z);
-      if (d > radius) {
+      const d = radius ? Math.hypot(pos.x - level.spawn.x, pos.z - level.spawn.z) : 0;
+      if (radius && d > radius) {
         const nx = (pos.x - level.spawn.x) / d, nz = (pos.z - level.spawn.z) / d;
         pos.x = level.spawn.x + nx * radius; pos.z = level.spawn.z + nz * radius;
         const out = vel.x * nx + vel.z * nz;
@@ -181,8 +203,11 @@ export function buildOcean(level, root, { sky, sun, sunDir }) {
     // Roll the waves on, and keep the water centred under her.
     update(dt, x, z) {
       t += dt;
-      uniforms.time.value = t;
-      water.position.set(Math.round(x / SNAP) * SNAP, 0, Math.round(z / SNAP) * SNAP);
+      const cx = Math.round(x / SNAP) * SNAP, cz = Math.round(z / SNAP) * SNAP;
+      water.position.set(cx, 0, cz);
+      waves.forEach((w, i) => { uniforms.phase.value[i] = phaseAt(w, cx, cz); });
+      RIPPLES.forEach((r, i) => { uniforms.rip.value[i].w = phaseAt(r, cx, cz, r.start); });
+      uniforms.eye.value.set(camera.position.x - cx, camera.position.y, camera.position.z - cz);
     },
   };
 }

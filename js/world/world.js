@@ -45,7 +45,8 @@ export const world = {
   spawn: null,         // { x, z }
   chunks: null,        // the streaming chunk grid (chunks.js)
   pending: 0,          // chunk jobs still queued
-  portals: [],         // portal doors in this level (the hub's): { to, name, x, z, nx, nz, halfWidth, height, arrive }
+  portals: [],         // portal doors in this level (the hub's): { to, name, color, x, z, nx, nz, halfWidth, height, arrive }
+  map: null,           // how the map (ui/map.js) draws this level, see there: { range, relief, ring?, colorAt(), or fill, grid?, home? }
   sky: null, sun: null, hemi: null, sunDir: null,
   envMap: null,        // the sky as a reflection map, for shiny materials
 };
@@ -110,7 +111,19 @@ function startPath(level, root) {
   Object.assign(world, { heightAt, pathX });
   const ctx = { level, heightAt, weightsAt, pathX, paint: makeGroundPainter(level, weightsAt) };
   world.chunks = makeChunks(ctx, makeSceneryKit(level), world);
-  const wLimit = new Float32Array(16);
+  const wLimit = new Float32Array(16), wMap = new Float32Array(16);
+  // The map: the ground's own colours; dimmed where she can't go.
+  world.map = {
+    range: level.map?.range ?? 320, relief: true,
+    colorAt(x, z, h, flat, out) {
+      ctx.paint(x, z, h, flat, out);
+      const w = weightsAt(x, z, wMap);
+      const reach = mixNum(w, level.zones, (Z) => Z.halfWidth + Z.bounds.margin);
+      const zMax = level.path.start.z + level.path.start.ramp * 0.3, zMin = -(level.path.end.at + level.path.end.ramp * 0.3);
+      if (Math.abs(x - pathX(z)) > reach || z > zMax || z < zMin) out.multiplyScalar(0.45);
+      return 1;
+    },
+  };
   return {
     // Blend the sky/fog/light for where she is, stream chunks round her.
     update(dt, x, z, budgetMs) {
@@ -142,6 +155,12 @@ function startHub(level, root, doors) {
   const hub = buildHub(level, root, doors);
   Object.assign(world, { heightAt: hub.heightAt, colliders: hub.colliders, portals: hub.portals, chunks: null, pending: 0 });
   world.zoneWeights[0] = 1;
+  // The map: the floor, nothing round it (the doors are drawn from world.portals).
+  const floor = new THREE.Color(level.floor.color), R = level.floor.radius;
+  world.map = {
+    range: level.map?.range ?? 80, relief: false, ring: { x: 0, z: 0, r: R },
+    colorAt(x, z, h, flat, out) { out.copy(floor); return Math.hypot(x, z) <= R ? 1 : 0; },
+  };
   return {
     update(dt) { applyAtmosphere(world, scene.fog, world.zoneWeights); hub.update(dt); },
     keepInBounds: hub.keepInBounds,
@@ -149,11 +168,24 @@ function startHub(level, root, doors) {
 }
 
 // The ocean: open water (ocean.js) under one sky. The ground is the
-// water's surface, waves and all.
+// water's surface, waves and all. Endless unless it has a bounds.radius.
 function startOcean(level, root) {
   const sea = buildOcean(level, root, world);
   Object.assign(world, { heightAt: sea.heightAt, chunks: null, pending: 0 });
   world.zoneWeights[0] = 1;
+  // The map: flat water (the waves move too fast to draw). Endless: a
+  // grid drifting past shows her moving, and a marker shows the way back
+  // to where she came in. Bounded: darker past where she can go.
+  const water = new THREE.Color(level.water.shallow).lerp(new THREE.Color(level.water.deep), 0.4);
+  const { radius } = level.bounds, { x: sx, z: sz } = level.spawn;
+  world.map = radius ? {
+    range: level.map?.range ?? 320, relief: false, ring: { x: sx, z: sz, r: radius },
+    colorAt(x, z, h, flat, out) {
+      out.copy(water);
+      if (Math.hypot(x - sx, z - sz) > radius) out.multiplyScalar(0.45);
+      return 1;
+    },
+  } : { range: level.map?.range ?? 400, fill: water, grid: level.map?.grid ?? 100, home: { x: sx, z: sz } };
   return {
     update(dt, x, z) { applyAtmosphere(world, scene.fog, world.zoneWeights); sea.update(dt, x, z); },
     keepInBounds: sea.keepInBounds,

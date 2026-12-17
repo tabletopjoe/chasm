@@ -23,6 +23,13 @@
 // dormant: hidden, not solid (their parts leave world.colliders /
 // world.rocks), and not moving — so a level can hold hundreds without
 // costing anything until she's near. The fog hides them waking up.
+//
+// Open levels (endless, no fixed layout) have `spawns` instead of (or as
+// well as) `enemies`: a few roaming monsters kept round her wherever she
+// goes. They fade in somewhere in a ring round her, and when she's left
+// one far behind it's removed entirely (meshes and materials freed), so
+// there are never more than `spawns.max`, however far she flies. Killed
+// ones are replaced after a while: endless practice.
 // =====================================================================
 import * as THREE from "three";
 import { mulberry32 } from "../core/math.js";
@@ -32,7 +39,9 @@ import { makeRockGeometry } from "../world/scenery.js";
 import { loosen } from "../world/destruction.js";
 
 const ACTIVE_RANGE = 400, SLEEP_RANGE = 460; // wake inside the first, doze beyond the second
+const FADE_IN = 1.2;      // seconds for a roaming monster to fade in
 export const enemies = []; // { type, def, body, pos, heading, … parts }
+let roam = null;          // the level's `spawns`, with the spawner's state: { …spawns, timer, primed }
 
 let geos = null; // shared rock shapes: { boulders, stacks, caps }
 let serial = 0;
@@ -89,9 +98,11 @@ const shadeOf = (tone, rand) => tone.clone().multiplyScalar(0.8 + rand() * 0.4).
 // ---- Wandering: walk to a random spot near home, wait, repeat. ----
 function pickTarget(e) {
   const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * e.def.wander;
-  const z = e.home.z + Math.sin(a) * r;
-  const cx = world.pathX(z);
-  e.target.set(Math.min(cx + 130, Math.max(cx - 130, e.home.x + Math.cos(a) * r)), 0, z); // stay on the valley floor
+  const x = e.home.x + Math.cos(a) * r, z = e.home.z + Math.sin(a) * r;
+  if (world.level.kind === "path") { // stay on the valley floor
+    const cx = world.pathX(z);
+    e.target.set(Math.min(cx + 130, Math.max(cx - 130, x)), 0, z);
+  } else e.target.set(x, 0, z);
   if (e.altRange) e.target.y = rnd(...e.altRange);
 }
 function wander(e, dt) {
@@ -295,12 +306,81 @@ const BODIES = {
   },
 };
 
-// ---- Spawning: the level's `enemies` list ----
-// Each entry { type, count, along: [from, to] } scatters `count` of that
-// type over the valley floor between those distances along the path.
+// ---- Spawning ----
+// A new enemy of `type` at (x, z), built and placed (awake).
+function makeEnemy(type, x, z, rand) {
+  const def = ENEMIES[type];
+  if (!def) throw new Error(`No enemy type "${type}" in data/actors.js`);
+  const e = {
+    type, def, body: def.body,
+    pos: new THREE.Vector3(x, 0, z), home: new THREE.Vector3(x, 0, z), target: new THREE.Vector3(),
+    heading: rand() * Math.PI * 2, speed: def.speed[0] + rand() * (def.speed[1] - def.speed[0]),
+    wait: rand() * 2, moving: 0, dt: 0.016, phase: rand() * 10, bounce: 0, awake: true,
+  };
+  BODIES[def.body].build(e, rand, toneOf(rand));
+  pickTarget(e);
+  BODIES[def.body].update(e, 0.016); // put its parts in place
+  return e;
+}
+
+// Free a roaming monster she's left behind: its living parts out of the
+// world and their materials freed (the rock shapes are shared: kept).
+function removeEnemy(e) {
+  setAwake(e, false); // out of world.colliders / world.rocks
+  for (const r of partsOf(e)) if (r.alive) { r.mesh.removeFromParent(); r.mesh.material.dispose(); }
+  enemies.splice(enemies.indexOf(e), 1);
+}
+
+// One roaming monster, somewhere in the ring round her, fading in.
+function spawnRoamer(at) {
+  const total = roam.types.reduce((s, t) => s + (t.weight ?? 1), 0);
+  let pick = Math.random() * total, type = roam.types[0].type;
+  for (const t of roam.types) if ((pick -= t.weight ?? 1) < 0) { type = t.type; break; }
+  const a = Math.random() * Math.PI * 2, r = rnd(roam.near, roam.far);
+  const e = makeEnemy(type, at.x + Math.cos(a) * r, at.z + Math.sin(a) * r, Math.random);
+  e.roaming = true;
+  e.fade = 0;
+  for (const p of partsOf(e)) { p.mesh.material.transparent = true; p.mesh.material.opacity = 0; }
+  enemies.push(e);
+}
+
+// Each frame on an open level: fade new ones in, drop the ones far
+// behind, and top up to `max`, one every `every` seconds (all at once
+// the first time, round wherever she starts).
+function updateSpawner(dt, at) {
+  let count = 0;
+  for (let i = enemies.length - 1; i >= 0; i--) {
+    const e = enemies[i];
+    if (!e.roaming) continue;
+    if (Math.hypot(e.pos.x - at.x, e.pos.z - at.z) > roam.gone) { removeEnemy(e); continue; }
+    count++;
+    if (e.fade < 1) {
+      e.fade = Math.min(1, e.fade + dt / FADE_IN);
+      for (const p of partsOf(e)) {
+        const m = p.mesh.material, done = e.fade === 1 || !p.alive; // (broken off mid-fade: debris now, solid at once)
+        m.opacity = done ? 1 : e.fade;
+        if (done) m.transparent = false;
+      }
+    }
+  }
+  if (!roam.primed) {
+    roam.primed = true;
+    for (; count < roam.max; count++) spawnRoamer(at);
+  }
+  roam.timer -= dt;
+  if (count < roam.max && roam.timer <= 0) {
+    spawnRoamer(at);
+    roam.timer = rnd(...roam.every);
+  }
+}
+
+// A level's enemies. Its `enemies` list: each entry { type, count,
+// along: [from, to] } scatters `count` of that type over the valley
+// floor between those distances along the path. Its `spawns`: roaming
+// monsters (see the top of this file and data/levels.js).
 export function spawnEnemies(level) {
   enemies.length = 0;
-  if (!level.enemies) return;
+  roam = level.spawns ? { ...level.spawns, timer: 0, primed: false } : null;
   geos ??= (() => {
     const r = mulberry32(4242);
     return {
@@ -310,35 +390,26 @@ export function spawnEnemies(level) {
     };
   })();
   const rand = mulberry32(level.seed + 99);
-  for (const { type, count, along } of level.enemies) {
-    const def = ENEMIES[type];
-    if (!def) throw new Error(`No enemy type "${type}" in data/actors.js`);
+  for (const { type, count, along } of level.enemies ?? []) {
     for (let i = 0; i < count; i++) {
       const z = -(along[0] + rand() * (along[1] - along[0]));
-      const x = world.pathX(z) + (rand() - 0.5) * 240;
-      const e = {
-        type, def, body: def.body,
-        pos: new THREE.Vector3(x, 0, z), home: new THREE.Vector3(x, 0, z), target: new THREE.Vector3(),
-        heading: rand() * Math.PI * 2, speed: def.speed[0] + rand() * (def.speed[1] - def.speed[0]),
-        wait: rand() * 2, moving: 0, dt: 0.016, phase: rand() * 10, bounce: 0,
-      };
-      BODIES[def.body].build(e, rand, toneOf(rand));
-      pickTarget(e);
-      BODIES[def.body].update(e, 0.016); // put its parts in place
-      e.awake = true;
+      const e = makeEnemy(type, world.pathX(z) + (rand() - 0.5) * 240, z, rand);
       setAwake(e, false);                // dormant until she comes near
       enemies.push(e);
     }
   }
 }
 
-// Each frame (main.js): wander, move bodies, and clear out the destroyed.
+// Each frame (main.js): spawn, wander, move bodies, and clear out the destroyed.
 export function updateEnemies(dt, playerPos) {
+  if (roam) updateSpawner(dt, playerPos);
   for (let i = enemies.length - 1; i >= 0; i--) {
     const e = enemies[i];
-    const d = Math.hypot(e.pos.x - playerPos.x, e.pos.z - playerPos.z);
-    if (!e.awake) { if (d < ACTIVE_RANGE) setAwake(e, true); else continue; }
-    else if (d > SLEEP_RANGE) { setAwake(e, false); continue; }
+    if (!e.roaming) { // (roaming ones are always awake: there are only a few, all near her)
+      const d = Math.hypot(e.pos.x - playerPos.x, e.pos.z - playerPos.z);
+      if (!e.awake) { if (d < ACTIVE_RANGE) setAwake(e, true); else continue; }
+      else if (d > SLEEP_RANGE) { setAwake(e, false); continue; }
+    }
     e.dt = dt;
     wander(e, dt);
     if (!BODIES[e.body].update(e, dt)) enemies.splice(i, 1); // nothing left standing

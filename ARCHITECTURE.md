@@ -32,7 +32,7 @@ js/world/             the place she's in
   sky.js              sky dome, lights, blending sky/fog/light between zones
   destruction.js      how rocks break (cut, shatter, debris physics)
 js/actors/            creatures in the world
-  enemies.js          spawns a level's enemies, wanders them, holds them together as parts break
+  enemies.js          spawns a level's enemies (or keeps a few roaming round her on open levels), wanders them, holds them together as parts break
 js/fx/                shared visual effects: particles, the effects light
 js/player/            her
   config.js           size constants
@@ -51,7 +51,7 @@ js/combat/            her abilities
   impact.js           Q held: her body cuts what it touches; with boost, a rocket spear (energy per contact)
 js/game/              ties the lower layers together for whole-game actions
   travel.js           changing level: portal menu + hub doors, unlocked portals, arrival spot, fade events, saving which level
-js/ui/                DOM screens: panels (menus + overlay, portals P), preview, hud
+js/ui/                DOM screens: panels (menus + overlay, portals P), preview, hud, map (top-right; each level kind sets `world.map`)
 ```
 
 ## Rules (keep these and the structure keeps holding)
@@ -120,6 +120,26 @@ Each kind supplies the ground (`heightAt`), solid things, how to keep her
 in bounds, and a per-frame update; everything else (sky, fog, light, the
 `world` object) is shared. The hub and ocean have one zone each so the sky code is the same.
 
+### Open (endless) levels
+
+Practice spaces with no walls (the Open Sea now; more to come). The rule
+that keeps them cheap: **nothing grows with distance travelled.**
+- The ground follows her instead of being built out (the ocean's water is
+  one fixed mesh snapped under her).
+- Monsters come from the level's `spawns` (`actors/enemies.js`): at most
+  `max` roam at once, fading in in a ring round her; ones left behind past
+  `gone` are removed and their materials freed. Debris is already capped
+  (`MAX_PIECES` in destruction.js), and enemy parts aren't added to
+  `world.broken`.
+- Far out, coordinates get large and 32-bit GPU floats lose detail, so
+  shaders that use positions (the water) work relative to their mesh;
+  JS (64-bit) hands them per-wave phases and the camera offset each frame.
+  Ordinary materials are fine: three.js builds the model-view matrix in
+  64-bit, so they only start to wobble around 100 km out (over 40 minutes
+  of straight boosting). If that ever matters, the fix is a floating
+  origin: shift everything back toward 0 now and then.
+- The map draws them as a drifting grid with a marker home (`world.map.fill/grid/home`).
+
 The hub is always reachable from the portal menu (P). Any level with a
 `portal` entry gets a menu entry and a hub door once unlocked. Walking
 through a door (`portalAt`, checked by `updateTravel` each frame) travels.
@@ -153,4 +173,4 @@ reloads.
 2. advance the combo, stats, sword glow
 3. pose her (`animateCharacter`)
 4. abilities (trails, beam, orbs, slash hits), then destruction, explosions, particles, effects light
-5. camera, world streaming + zone atmosphere (`updateWorld`), sun, HUD, render, character preview
+5. camera, world streaming + zone atmosphere (`updateWorld`), sun, HUD, map, render, character preview

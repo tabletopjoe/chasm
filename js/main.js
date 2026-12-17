@@ -30,6 +30,7 @@ import { makeOrb, updateExplosions } from "./combat/orb.js";
 import { initPanels, togglePanel } from "./ui/panels.js";
 import { initPreview, renderPreview } from "./ui/preview.js";
 import { updateHud, updateGauges } from "./ui/hud.js";
+import { initMap, updateMap } from "./ui/map.js";
 
 // ---- Build the world and the player. ----
 // Always starts in the homeland (her armour's reflections come from its
@@ -55,6 +56,7 @@ startAutosave();
 // ---- Wire up input. Menus first, so an open menu gets keys before the game. ----
 initPanels();
 initPreview();
+initMap();
 initControls();
 
 // ---- The frame. ----
@@ -90,6 +92,7 @@ function frame() {
   world.sun.target.position.copy(p);
   updateGauges();
   updateHud();
+  updateMap();
   renderer.render(scene, camera);
   renderPreview(dt);
 }

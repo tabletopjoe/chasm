@@ -119,3 +119,11 @@ canvas { display: block; }
   transition: opacity 1.2s ease;
 }
 #place-name.show { opacity: 0.9; transition: opacity 0.4s ease; }
+
+/* ---- The map, top-right: a small see-through disc, its place name under it. ---- */
+#map-wrap { position: fixed; right: 14px; top: 14px; z-index: 5; pointer-events: none; display: flex; flex-direction: column; align-items: center; gap: 5px; }
+#map {
+  width: 168px; height: 168px; border-radius: 50%; display: block;
+  border: 1px solid rgba(255, 255, 255, 0.35); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15);
+}
+#map-label { font: 600 10px/1 system-ui, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(255, 255, 255, 0.75); text-shadow: 0 1px 2px #000; }

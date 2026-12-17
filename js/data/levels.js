@@ -8,7 +8,22 @@
 //             zones that blend into one another
 //   "guided"  a narrower story area that leads her along (none yet)
 //   "ocean"   open water to the horizon; its surface is the ground, so
-//             she stands and lands on the swell (world/ocean.js)
+//             she stands and lands on the swell (world/ocean.js).
+//             Endless if it has no bounds.radius.
+//
+// Open / endless levels are for practice: room to fly and fight with no
+// walls. Nothing about them grows as she goes: the ground follows her
+// rather than being built out, and monsters come from `spawns`, a few at
+// a time round wherever she is, freed again once she's left them behind:
+//   spawns: {
+//     max       how many roam at once
+//     near, far the ring round her they appear in (they fade in)
+//     gone      further than this from her and they're removed
+//     every     [min, max] seconds between new ones, while under `max`
+//     types     [{ type, weight }]: which kinds (data/actors.js), how often
+//   }
+// The map shows open levels as a drifting grid with a marker back to
+// where she came in (map: { range, grid } to change them).
 //   "hub"     a small built space with a portal door to every unlocked
 //             area (world/hub.js); always reachable from the portal menu
 //
@@ -237,17 +252,23 @@ export const LEVELS = {
     }],
   },
 
-  // The open sea: a small round patch of ocean under a clear afternoon sky,
-  // no land yet. For working out the water and the air out here.
+  // The open sea: endless ocean under a clear afternoon sky, no land.
+  // A practice ground: monsters roam out here wherever she goes.
   ocean: {
     name: "Open Sea",
-    description: "Open water under a clear sky, as far as she can see. No land in sight yet.",
+    description: "Endless open water under a clear sky, and things that don't belong here. Room to practise.",
     kind: "ocean",
     seed: 21,
     spawn: { x: 0, z: 0 },
     portal: { name: "Open Sea", color: 0x3fb0e0, unlocked: true },   // open from the start, for now
     sunDir: [-0.35, 0.22, -1],        // fairly low, ahead: a long glittering path on the water
-    bounds: { radius: 450, ceiling: 160 },  // how far from spawn she can go; height limit
+    bounds: { ceiling: 160 },         // height limit; no radius: endless
+    map: { range: 400, grid: 100 },
+    // Placeholder monsters (rock creatures) until the sea gets its own.
+    spawns: {
+      max: 10, near: 160, far: 420, gone: 700, every: [3, 7],
+      types: [{ type: "drifter", weight: 4 }, { type: "golem", weight: 1 }],
+    },
 
     // The swell: up to 8 waves added together, each rolling its own way.
     //   amp     height either side of sea level

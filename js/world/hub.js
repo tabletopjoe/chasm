@@ -160,7 +160,7 @@ export function buildHub(level, root, doors) {
     // Where she arrives coming back through this door: a few steps out,
     // facing the middle (yaw 0 faces -z; look dir = (-sin yaw, -cos yaw)).
     portals.push({
-      to: door.to, name: door.name, x, z, nx, nz, halfWidth: D.width / 2, height: D.height,
+      to: door.to, name: door.name, color: door.color, x, z, nx, nz, halfWidth: D.width / 2, height: D.height,
       arrive: { x: x + nx * 5, z: z + nz * 5, yaw: Math.atan2(-nx, -nz) },
     });
   });

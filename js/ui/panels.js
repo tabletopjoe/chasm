@@ -46,6 +46,7 @@ export function togglePanel(n) {
 // ---- Panel 1: settings controls, two-way bound to `settings`. ----
 function applySettings() {
   document.getElementById("hud").style.display = settings.showHud ? "" : "none";
+  document.getElementById("map-wrap").style.display = settings.showHud ? "" : "none";
   document.getElementById("fov-out").textContent = settings.fov + "°";
   document.getElementById("sens-out").textContent = settings.sensitivity.toFixed(1) + "×";
 }
