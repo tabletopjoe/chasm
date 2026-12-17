@@ -253,7 +253,7 @@ export const LEVELS = {
   },
 
   // The open sea: endless ocean under a clear afternoon sky, no land.
-  // A practice ground: monsters roam out here wherever she goes.
+  // A practice ground: leviathans roam out here wherever she goes.
   ocean: {
     name: "Open Sea",
     description: "Endless open water under a clear sky, and things that don't belong here. Room to practise.",
@@ -264,10 +264,10 @@ export const LEVELS = {
     sunDir: [-0.35, 0.22, -1],        // fairly low, ahead: a long glittering path on the water
     bounds: { ceiling: 160 },         // height limit; no radius: endless
     map: { range: 400, grid: 100 },
-    // Placeholder monsters (rock creatures) until the sea gets its own.
+    // Leviathans: long alien sky-serpents roaming over the water.
     spawns: {
-      max: 10, near: 160, far: 420, gone: 700, every: [3, 7],
-      types: [{ type: "drifter", weight: 4 }, { type: "golem", weight: 1 }],
+      max: 4, near: 160, far: 420, gone: 750, every: [5, 10],
+      types: [{ type: "leviathan" }],
     },
 
     // The swell: up to 8 waves added together, each rolling its own way.

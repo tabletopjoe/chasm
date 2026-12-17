@@ -8,6 +8,12 @@
 // actors/enemies.js) and its tunables:
 //   size    [min, max] size of its main rocks (world units; she's ~1.5 tall);
 //           skewed toward the small end, so the biggest are rare
+//   giant   optional { chance, scale: [min, max] }: now and then one is
+//           this many times bigger again
+//   colossus optional { chance, scale: [min, max] }: rarer still, and that
+//           many times bigger (checked before giant). A serpent colossus
+//           lives in the sea: it surges up out of the water in great arches
+//           and dives back under, throwing spray where it breaks the surface
 //   speed   [min, max] walking / flying speed (units / s)
 //   wander  how far from where it started it roams
 //
@@ -16,6 +22,12 @@
 //   "pile"    a stack of rocks that waddles; knock one out and the rest topple
 //   "flyer"   a rock floating at height, with smaller rocks orbiting it
 //   "golem"   2–4 rock-pile legs joined under a big body, walking
+//   "serpent" a long sky-serpent of many segments, swimming through the air
+//             in S-curves (built from actors/shapes.js, not rock)
+//
+// Optional for any type:
+//   turn      how fast it can turn (radians / s; default 2.2)
+//   restless  true = never stops to wait between places
 //
 // Where they appear is in each level's `enemies` list (data/levels.js).
 // =====================================================================
@@ -33,6 +45,26 @@ export const ROCK_TONES = [
 ];
 
 export const ENEMIES = {
+  // The first real monster: an alien sky-serpent from the open sea, long
+  // and sinuous like a Chinese dragon (horns, whiskers, mane), covered in
+  // dark scales, rowing through the air on two pairs of broad fins. Cut
+  // through it and the rest of it behind the cut falls away.
+  leviathan: {
+    name: "Leviathan", body: "serpent",
+    size: [0.9, 2.2],                 // body thickness (radius of its fullest segments)
+    giant: { chance: 0.2, scale: [2.5, 5] }, // 1 in 5 is a giant, 2.5–5× bigger again
+    colossus: { chance: 0.07, scale: [11, 13] }, // about 1 in 14: ~12×, rising out of the sea
+    segments: [22, 32],               // head + body + tail: about 40–110 units long (giants up to ~500)
+    speed: [7, 12], wander: 160, turn: 0.8, restless: true,
+    altitude: [3, 22],                // height above the water it swims at (bigger ones higher)
+    colors: [                         // [skin, glow] — skin shows at the scales' rims and belly; the glow lights its eyes, fins, and the inside when cut
+      [0x1b5e63, 0x6ffff0],           // sea teal, cyan
+      [0x3a2470, 0xd77bff],           // abyssal violet, orchid
+      [0x6e1630, 0xff8a5c],           // deep crimson, ember
+      [0x1d3f74, 0x7fd0ff],           // night blue, ice
+      [0x2f5a2a, 0xd8ff6a],           // kelp green, acid
+    ],
+  },
   rockling: {
     name: "Rockling", body: "roller",
     size: [0.35, 2.4], speed: [2.5, 4.5], wander: 30,

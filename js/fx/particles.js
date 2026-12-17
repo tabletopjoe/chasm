@@ -31,6 +31,7 @@ function makeParticles(max, size, blending) {
 }
 const embers = makeParticles(1500, 0.14, THREE.AdditiveBlending);
 const smoke = makeParticles(700, 1.7, THREE.NormalBlending);
+const spray = makeParticles(1200, 9, THREE.NormalBlending); // (big: thrown up by a colossus)
 
 function emit(ps, x, y, z, vx, vy, vz, life, r, g, b, a, drag = 1, lift = 0) {
   const i = ps.next; ps.next = (i + 1) % ps.max;
@@ -48,6 +49,15 @@ export function emitPuffs(p, n, spread, rgb, a, rise, life = 2.5) {
   for (let i = 0; i < n; i++)
     emit(smoke, p.x + rnd(-spread, spread), p.y + rnd(-spread * 0.5, spread), p.z + rnd(-spread, spread),
       rnd(-0.6, 0.6), rnd(0.2, 0.8) * rise, rnd(-0.6, 0.6), rnd(0.7, 1.3) * life, rgb[0], rgb[1], rgb[2], a, 1.2, rise * 0.6);
+}
+// Sea spray: white water thrown up from p (spread round it), falling back.
+export function emitSpray(p, n, spread, speed) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, out = rnd(0.55, 1); // (a ring: the middle is the body)
+    emit(spray, p.x + Math.cos(a) * spread * out, p.y + rnd(0, spread * 0.3), p.z + Math.sin(a) * spread * out,
+      Math.cos(a) * out * speed * 0.45, rnd(0.5, 1.2) * speed, Math.sin(a) * out * speed * 0.45,
+      rnd(1.2, 2.4), rnd(0.82, 0.95), rnd(0.92, 0.98), 1, rnd(0.6, 0.9), 0.25, -speed * 0.55);
+  }
 }
 export const SMOKE_RGB = [0.16, 0.14, 0.13], DUST_RGB = [0.66, 0.46, 0.32];
 
@@ -74,4 +84,5 @@ function updateSystem(ps, dt, fadeIn) {
 export function updateParticles(dt) {
   updateSystem(embers, dt, false);
   updateSystem(smoke, dt, true);
+  updateSystem(spray, dt, true);
 }

@@ -15,6 +15,9 @@
 //   flyer   lose the core and its orbiting rocks drop out of the sky
 //   golem   lose a leg and that leg crumbles; down to one leg (or lose the
 //           body) and the whole thing collapses
+//   serpent a long sky-serpent (the leviathan): cut through its body and
+//           everything behind the cut falls away; lose the head, or most
+//           of the body, and it all comes down. Cut faces glow.
 //
 // Brains are simple for now: pick a random spot near home, go there,
 // wait a moment, repeat. They don't notice her yet.
@@ -37,7 +40,9 @@ import { dev } from "../core/dev.js";
 import { ENEMIES, ROCK_TONES } from "../data/actors.js";
 import { world } from "../world/world.js";
 import { makeRockGeometry } from "../world/scenery.js";
+import { makeSerpentShapes, addScales, FIN_MID } from "./shapes.js";
 import { loosen } from "../world/destruction.js";
+import { emitSpray } from "../fx/particles.js";
 
 const ACTIVE_RANGE = 400, SLEEP_RANGE = 460; // wake inside the first, doze beyond the second
 const FADE_IN = 1.2;      // seconds for a roaming monster to fade in
@@ -45,6 +50,7 @@ export const enemies = []; // { type, def, body, pos, heading, … parts }
 let roam = null;          // the level's `spawns`, with the spawner's state: { …spawns, timer, primed }
 
 let geos = null; // shared rock shapes: { boulders, stacks, caps }
+let serpentGeos = null; // the leviathan's shapes (actors/shapes.js), made when first needed
 let serial = 0;
 const rnd = (a, b) => a + Math.random() * (b - a);
 const vA = new THREE.Vector3(), qA = new THREE.Quaternion();
@@ -52,8 +58,9 @@ const vA = new THREE.Vector3(), qA = new THREE.Quaternion();
 // ---- Parts: one destructible rock of an enemy ----
 // (A specimen — a display model for the dev glossary — has its own group
 // and flat ground, and isn't part of the world: nothing can hit it.)
-function addPart(e, geo, s, color) {
-  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.95 }));
+// mat: a material (or [outside, cut-face]) to use instead of plain rock of `color`.
+function addPart(e, geo, s, color, mat = null) {
+  const mesh = new THREE.Mesh(geo, mat ?? new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.95 }));
   mesh.scale.setScalar(s);
   mesh.rotation.set(0, Math.random() * Math.PI * 2, 0);
   mesh.castShadow = mesh.receiveShadow = true;
@@ -78,8 +85,11 @@ function drop(e, rock) {
 }
 // Every part of an enemy (alive or not; dead ones are debris now, not ours).
 function partsOf(e) {
-  return [e.rock, e.core, ...(e.stack || []), ...(e.sats || []).map((s) => s.rock), ...(e.torso || []), ...(e.legs || []).flatMap((l) => l.rocks)].filter(Boolean);
+  return [e.rock, e.core, ...(e.stack || []), ...(e.sats || []).map((s) => s.rock), ...(e.torso || []), ...(e.legs || []).flatMap((l) => l.rocks),
+    ...(e.segs || []), ...(e.limbs || []).map((l) => l.rock)].filter(Boolean);
 }
+// Every material on a part's mesh and anything attached to it (eyes …).
+function eachMat(mesh, fn) { mesh.traverse((o) => { for (const m of [].concat(o.material ?? [])) fn(m); }); }
 // Doze / wake: hide or show its living parts, and take them out of (or
 // put them back into) what's solid and breakable.
 function setAwake(e, awake) {
@@ -95,7 +105,16 @@ function setAwake(e, awake) {
   }
 }
 // A size in the type's range, skewed small: big ones are rare.
-const sizeOf = (def, rand) => def.size[0] + rand() ** 1.7 * (def.size[1] - def.size[0]);
+// A type with `colossus` or `giant` ({ chance, scale: [min, max] }) is
+// now and then that many times bigger again (e.tier says which).
+function sizeOf(def, rand, e = null) {
+  let s = def.size[0] + rand() ** 1.7 * (def.size[1] - def.size[0]);
+  for (const tier of ["colossus", "giant"]) {
+    const t = def[tier];
+    if (t && rand() < t.chance) { s *= t.scale[0] + rand() * (t.scale[1] - t.scale[0]); if (e) e.tier = tier; break; }
+  }
+  return s;
+}
 // One tone per enemy, each part a slightly lighter or darker shade of it.
 const toneOf = (rand) => new THREE.Color(ROCK_TONES[Math.floor(rand() * ROCK_TONES.length)]);
 const shadeOf = (tone, rand) => tone.clone().multiplyScalar(0.8 + rand() * 0.4).getHex();
@@ -103,7 +122,7 @@ const shadeOf = (tone, rand) => tone.clone().multiplyScalar(0.8 + rand() * 0.4).
 // ---- Wandering: walk to a random spot near home, wait, repeat. ----
 function pickTarget(e) {
   if (e.specimen) return;
-  const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * e.def.wander;
+  const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * (e.wanderR ?? e.def.wander);
   const x = e.home.x + Math.cos(a) * r, z = e.home.z + Math.sin(a) * r;
   if (world.level.kind === "path") { // stay on the valley floor
     const cx = world.pathX(z);
@@ -115,18 +134,29 @@ function wander(e, dt) {
   e.moving = 0;
   if (e.wait > 0) { e.wait -= dt; return; }
   const dx = e.target.x - e.pos.x, dz = e.target.z - e.pos.z, d = Math.hypot(dx, dz);
-  if (d < 1.5) { e.wait = rnd(0.8, 3.5); pickTarget(e); return; }
+  if (d < 1.5) { e.wait = e.def.restless ? 0 : rnd(0.8, 3.5); pickTarget(e); return; }
   // Turn toward the target (no instant spins), then walk the way it faces.
   let turn = Math.atan2(dx, dz) - e.heading;
   turn = Math.atan2(Math.sin(turn), Math.cos(turn));
-  e.heading += Math.sign(turn) * Math.min(Math.abs(turn), 2.2 * dt);
-  const step = e.speed * dt * (Math.abs(turn) > 1.2 ? 0.3 : 1); // slow down to turn sharply
-  e.pos.x += Math.sin(e.heading) * step;
-  e.pos.z += Math.cos(e.heading) * step;
+  e.heading += Math.sign(turn) * Math.min(Math.abs(turn), (e.turn ?? e.def.turn ?? 2.2) * dt);
+  const step = e.speed * dt * (Math.abs(turn) > 1.2 && !e.def.restless ? 0.3 : 1); // slow down to turn sharply (the restless swing round wide)
+  const dir = e.heading + (e.weave ?? 0); // (a serpent weaves side to side as it goes)
+  e.pos.x += Math.sin(dir) * step;
+  e.pos.z += Math.cos(dir) * step;
   e.moving = step;
 }
 
 // ---- Bodies: build, and move each frame ----
+// The serpent's half-thickness along its length (t: 0 head … 1 tail tip),
+// × its size: a slim neck, a full body, a long tapering tail.
+function serpentRadius(t) {
+  const body = 0.62 + 0.42 * Math.sin(Math.PI * Math.min(1, Math.max(0, (t - 0.04) / 0.8)));
+  return t > 0.7 ? body * (1 - ((t - 0.7) / 0.3) * 0.55) : body;
+}
+const Z_AXIS = new THREE.Vector3(0, 0, 1);
+const TRAIL_STEP = 0.4; // a serpent's trail: a point every this many units (× size past 4, for the colossi)
+const vB = new THREE.Vector3(), vC = new THREE.Vector3();
+
 const BODIES = {
   // One boulder rolling along the ground.
   roller: {
@@ -212,6 +242,154 @@ const BODIES = {
         sat.angle += sat.speed * dt;
         const c = Math.cos(sat.angle), sn = Math.sin(sat.angle);
         place(sat.rock, e.pos.x + c * R, y + sn * R * sat.tilt, e.pos.z + sn * R);
+      }
+      return true;
+    },
+  },
+
+  // A long sky-serpent swimming through the air in S-curves: the head
+  // leads, sweeping side to side and rising and falling, and the body
+  // traces the head's own path (a trail of points the head left behind),
+  // so every curve runs the whole length of it, like a snake's. Two pairs
+  // of broad fins row slowly. It never stops (def.restless). Dark scales
+  // cover it (actors/shapes.js addScales). Giants are slower to weave,
+  // faster through the air, and keep higher up. A colossus (~12×) swims
+  // in the sea, rolling up out of it in great arches and back under.
+  serpent: {
+    build(e, rand) {
+      const d = e.def;
+      serpentGeos ??= makeSerpentShapes();
+      const G = serpentGeos;
+      e.s = sizeOf(d, rand, e);
+      const big = Math.max(1, e.s / 1.6);        // how far past ordinary size it is
+      e.speed *= Math.sqrt(big);
+      e.turn = (d.turn ?? 2.2) / big ** 0.8;     // giants swing round in wide arcs, never coiling up…
+      e.wanderR = d.wander * Math.min(big, 4);   // …and roam further
+      e.trailStep = TRAIL_STEP * Math.max(1, e.s / 4);
+      const [skinHex, glowHex] = d.colors[Math.floor(rand() * d.colors.length)];
+      const glow = new THREE.Color(glowHex);
+      const skin = addScales(new THREE.MeshStandardMaterial({ color: skinHex, emissive: glow, emissiveIntensity: 0.08, flatShading: true, roughness: 0.38, metalness: 0.25 }));
+      const flesh = new THREE.MeshStandardMaterial({ color: 0x2a0c18, emissive: glow, emissiveIntensity: 1.8, flatShading: true }); // cut faces
+      const finSkin = new THREE.MeshStandardMaterial({ color: new THREE.Color(skinHex).multiplyScalar(0.45), emissive: glow, emissiveIntensity: 0.18, flatShading: true, roughness: 0.5, side: THREE.DoubleSide });
+      const mats = [skin, flesh];
+      const n = d.segments[0] + Math.floor(rand() * (d.segments[1] - d.segments[0] + 1));
+      e.segs = []; e.gaps = [0];
+      for (let i = 0; i < n; i++) {
+        const t = i / (n - 1), r = e.s * (i === 0 ? 1.15 : serpentRadius(t));
+        const rock = addPart(e, i === 0 ? G.head : i === n - 1 ? G.tail : G.segment, r, 0, mats);
+        rock.mesh.rotation.set(0, 0, 0);
+        rock.col.r = r * (i === 0 ? 0.9 : 0.85);
+        if (i > 0) e.gaps.push((e.segs[i - 1].s + r) * 0.62);
+        e.segs.push(rock);
+      }
+      // Glowing eyes, on the head.
+      const eyeMat = new THREE.MeshBasicMaterial({ color: glow.clone().lerp(new THREE.Color(0xffffff), 0.35) });
+      for (const sd of [-1, 1]) {
+        const eye = new THREE.Mesh(G.eye, eyeMat);
+        eye.position.set(sd * 0.43, 0.3, 0.5); eye.scale.setScalar(0.13);
+        e.segs[0].mesh.add(eye);
+      }
+      // Two pairs of fins: big ones behind the neck, smaller toward the tail.
+      e.limbs = [];
+      for (const [at, size] of [[0.18, 1.25], [0.55, 0.85]]) {
+        for (const side of [-1, 1]) {
+          const seg = Math.round(at * (n - 1));
+          const rock = addPart(e, side > 0 ? G.finRight : G.finLeft, e.s * size, 0, [finSkin, flesh]);
+          rock.mesh.rotation.set(0, 0, 0);
+          rock.col.r *= 1.1; // (round its middle: a broad fin)
+          e.limbs.push({ rock, seg, side, size });
+        }
+      }
+      const [lo, hi] = d.altitude;
+      e.altRange = [lo + e.s * 1.2, hi + e.s * 2];  // big ones keep well clear of the water
+      e.alt = e.altRange[0] + rand() * (e.altRange[1] - e.altRange[0]);
+      e.target.y = e.alt;
+      e.swayFreq = (0.5 + rand() * 0.25) / Math.sqrt(big); // how fast it weaves (its S-curves are shorter the faster)
+      const length = e.gaps.reduce((a, b) => a + b, 0);
+      // A colossus lives in the sea: its head swims in long rolling waves
+      // from deep under to high above, so the body (on the head's path)
+      // arches up out of the water and back in. One wave is ~1.6 bodies long.
+      if (e.tier === "colossus" && !e.specimen) {
+        e.breach = { t: -Math.PI / 2, rate: (Math.PI * 2 * e.speed) / (length * 1.6), lo: -e.s * 3.5, hi: e.s * (3 + rand() * 3) };
+        e.alt = e.breach.lo;                   // it starts deep, and comes up
+        e.wet = e.segs.map(() => true);        // which segments are under the water (for spray)
+        e.weaveAmp = 0.35;                     // (a gentler weave: it rolls more than it sways)
+      }
+      // Laid out straight behind the head to start with: its trail so far.
+      const step = e.trailStep;
+      e.trailMax = Math.ceil(length / step) + 8;
+      const bx = -Math.sin(e.heading), bz = -Math.cos(e.heading), y = groundAt(e, e.pos.x, e.pos.z) + e.alt;
+      e.trail = Array.from({ length: e.trailMax }, (_, k) => new THREE.Vector3(e.pos.x + bx * k * step, y, e.pos.z + bz * k * step));
+      let along = 0;
+      e.segs.forEach((r, i) => { along += e.gaps[i]; r.mesh.position.set(e.pos.x + bx * along, y, e.pos.z + bz * along); });
+    },
+    update(e, dt) {
+      const segs = e.segs;
+      // Damage: no head, and it falls; a segment gone, and everything
+      // behind it falls away; too little left, and it all falls.
+      const lost = segs.findIndex((r) => !r.alive);
+      if (lost >= 0) {
+        const keep = lost === 0 || lost < 5 ? 0 : lost;
+        for (let i = keep; i < segs.length; i++) if (segs[i].alive) drop(e, segs[i]);
+        segs.length = keep;
+        for (const l of e.limbs) if (l.seg >= keep && l.rock.alive) drop(e, l.rock);
+        e.limbs = e.limbs.filter((l) => l.seg < keep);
+        if (!keep) return false;
+      }
+      e.phase += dt;
+      // The head is where the brain is (weaving: wander() swings its
+      // direction side to side by e.weave), at its height, rising and falling.
+      e.weave = Math.sin(e.phase * e.swayFreq * 2) * (e.weaveAmp ?? 0.85);
+      let hy;
+      const B = e.breach;
+      if (B) { // rolling up out of the sea and down again (a new height each time it comes up)
+        const was = Math.sin(B.t);
+        B.t += B.rate * dt;
+        if (was < 0 && Math.sin(B.t) >= 0 && Math.cos(B.t) > 0) B.hi = e.s * (3 + Math.random() * 3);
+        hy = groundAt(e, e.pos.x, e.pos.z) + B.lo + (B.hi - B.lo) * (0.5 + 0.5 * Math.sin(B.t));
+      } else {
+        e.alt += (e.target.y - e.alt) * (1 - Math.exp(-0.3 * dt));
+        hy = groundAt(e, e.pos.x, e.pos.z) + e.alt + Math.sin(e.phase * 0.9) * e.s * 1.6;
+      }
+      place(segs[0], e.pos.x, hy, e.pos.z);
+      // Drop a trail point when the head has moved on a step (reusing the oldest).
+      const headPos = segs[0].mesh.position, trail = e.trail;
+      if (headPos.distanceTo(trail[0]) >= e.trailStep) trail.unshift((trail.length >= e.trailMax ? trail.pop() : new THREE.Vector3()).copy(headPos));
+      // Each segment sits its distance back along the trail, facing the one in front.
+      let want = 0, walked = 0, j = 0, from = headPos;
+      for (let i = 1; i < segs.length; i++) {
+        want += e.gaps[i];
+        while (j < trail.length) {
+          const step = from.distanceTo(trail[j]);
+          if (walked + step >= want) break;
+          walked += step; from = trail[j]; j++;
+        }
+        const p = j < trail.length ? vB.lerpVectors(from, trail[j], (want - walked) / (from.distanceTo(trail[j]) || 1)) : vB.copy(from);
+        place(segs[i], p.x, p.y, p.z);
+        segs[i].mesh.lookAt(segs[i - 1].mesh.position);
+      }
+      // The head looks the way the neck points.
+      const head = segs[0].mesh;
+      if (segs.length > 1) head.lookAt(vC.copy(head.position).multiplyScalar(2).sub(segs[1].mesh.position));
+      // Fins: rooted on their segment's sides, flapping slowly up and down
+      // about the root (both of a pair together, the back pair a beat behind).
+      for (const l of e.limbs) {
+        if (!l.rock.alive) continue;
+        const seg = segs[l.seg].mesh, r = segs[l.seg].s, fin = l.rock.mesh;
+        const flap = Math.sin(e.phase * e.swayFreq * 3.2 - l.seg * 0.15) * 0.45 + 0.1;
+        fin.quaternion.copy(seg.quaternion).multiply(qA.setFromAxisAngle(Z_AXIS, l.side * flap));
+        vB.set(l.side * r * 0.75, -r * 0.15, 0).applyQuaternion(seg.quaternion).add(seg.position); // the root
+        vC.set(l.side * FIN_MID[0], FIN_MID[1], FIN_MID[2]).multiplyScalar(l.rock.s).applyQuaternion(fin.quaternion).add(vB);
+        place(l.rock, vC.x, vC.y, vC.z);
+      }
+      // Spray where it breaks the surface, coming up or going under.
+      if (e.wet) {
+        for (let i = 0; i < segs.length; i++) {
+          const p = segs[i].mesh.position, r = segs[i].s, sea = world.heightAt(p.x, p.z);
+          const wet = p.y < sea + r * 0.2;
+          if (wet !== e.wet[i] && Math.abs(p.y - sea) < r * 1.5) emitSpray(vB.set(p.x, sea, p.z), Math.round(14 + r * 2), r * 1.4, Math.sqrt(r) * 7);
+          e.wet[i] = wet;
+        }
       }
       return true;
     },
@@ -346,7 +524,7 @@ function makeEnemy(type, x, z, rand, specimen = null) {
 // shapes are shared: kept).
 function removeEnemy(e) {
   setAwake(e, false); // out of world.colliders / world.rocks
-  for (const r of partsOf(e)) if (r.alive) { r.mesh.removeFromParent(); r.mesh.material.dispose(); }
+  for (const r of partsOf(e)) if (r.alive) { r.mesh.removeFromParent(); eachMat(r.mesh, (m) => m.dispose()); }
   enemies.splice(enemies.indexOf(e), 1);
 }
 
@@ -359,7 +537,7 @@ function spawnRoamer(at) {
   const e = makeEnemy(type, at.x + Math.cos(a) * r, at.z + Math.sin(a) * r, Math.random);
   e.roaming = true;
   e.fade = 0;
-  for (const p of partsOf(e)) { p.mesh.material.transparent = true; p.mesh.material.opacity = 0; }
+  for (const p of partsOf(e)) eachMat(p.mesh, (m) => { m.transparent = true; m.opacity = 0; });
   enemies.push(e);
 }
 
@@ -376,9 +554,8 @@ function updateSpawner(dt, at) {
     if (e.fade < 1) {
       e.fade = Math.min(1, e.fade + dt / FADE_IN);
       for (const p of partsOf(e)) {
-        const m = p.mesh.material, done = e.fade === 1 || !p.alive; // (broken off mid-fade: debris now, solid at once)
-        m.opacity = done ? 1 : e.fade;
-        if (done) m.transparent = false;
+        const done = e.fade === 1 || !p.alive; // (broken off mid-fade: debris now, solid at once)
+        eachMat(p.mesh, (m) => { m.opacity = done ? 1 : e.fade; if (done) m.transparent = false; });
       }
     }
   }
@@ -455,12 +632,12 @@ export function buildSpecimen(type, seed = 1) {
     step(dt, walking) {
       e.dt = dt;
       e.moving = walking ? e.speed * dt : 0;
-      e.pos.x += Math.sin(e.heading) * e.moving;
-      e.pos.z += Math.cos(e.heading) * e.moving;
+      e.pos.x += Math.sin(e.heading + (e.weave ?? 0)) * e.moving;
+      e.pos.z += Math.cos(e.heading + (e.weave ?? 0)) * e.moving;
       BODIES[e.body].update(e, dt);
       body.position.set(-e.pos.x, 0, -e.pos.z); // keep it centred while it walks
     },
-    dispose() { body.traverse((o) => o.material?.dispose()); group.removeFromParent(); },
+    dispose() { eachMat(body, (m) => m.dispose()); group.removeFromParent(); },
   };
 }
 

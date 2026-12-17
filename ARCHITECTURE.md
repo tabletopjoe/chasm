@@ -34,6 +34,7 @@ js/world/             the place she's in
   destruction.js      how rocks break (cut, shatter, debris physics)
 js/actors/            creatures in the world
   enemies.js          spawns a level's enemies (or keeps a few roaming round her on open levels), wanders them, holds them together as parts break
+  shapes.js           creature geometry that isn't rock (the leviathan's head, segments, tail, fins), merged and shared; the scale pattern (addScales)
 js/fx/                shared visual effects: particles, the effects light
 js/player/            her
   config.js           size constants

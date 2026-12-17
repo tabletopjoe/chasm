@@ -176,7 +176,9 @@ function select(id, newSeed = seed) {
 function fillGlossary() {
   const alive = {};
   for (const e of enemies) alive[e.type] = (alive[e.type] ?? 0) + 1;
-  const fmt = (v) => (Array.isArray(v) ? `${v[0]}–${v[1]}` : String(v));
+  const fmt = (v) => (!Array.isArray(v) ? String(v)
+    : v.length === 2 && v.every((x) => typeof x === "number") ? `${v[0]}–${v[1]}`
+    : `${v.length} options`);
   const STANDARD = new Set(["id", "name", "body", "size", "speed", "wander"]);
   glossary.replaceChildren(...enemyTypes().map((t) => {
     const card = document.createElement("button");
