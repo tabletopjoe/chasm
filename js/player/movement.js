@@ -13,6 +13,7 @@
 // =====================================================================
 import * as THREE from "three";
 import { keys, look, updateLookDir } from "../core/input.js";
+import { dev } from "../core/dev.js";
 import { world, GRAVITY, keepInBounds } from "../world/world.js";
 import { PLAYER_RADIUS, PLAYER_HEIGHT } from "./config.js";
 
@@ -176,5 +177,5 @@ export function updateMovement(dt) {
   }
 
   // --- World limits ---
-  keepInBounds(pos, vel); // invisible walls up the valley sides and at its ends, and a height limit
+  if (!dev.noBounds) keepInBounds(pos, vel); // invisible walls up the valley sides and at its ends, and a height limit
 }

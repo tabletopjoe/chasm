@@ -15,12 +15,12 @@
       F (hold, while flying): boost &nbsp;·&nbsp;
       V: toggle camera &nbsp;·&nbsp; Esc: release mouse<br />
       Hold Q: crystal body (with F boost: rocket spear) &nbsp;·&nbsp; Left-click: slash (hold Q: energy slash) &nbsp;·&nbsp; Right-click (hold): energy beam (hold Q: charge an energy orb, release to throw, or press 1–4 for a charged wave)<br />
-      1–4: each slash on its own &nbsp;·&nbsp; R: switch grip &nbsp;·&nbsp; M: menu &nbsp;·&nbsp; C: character &nbsp;·&nbsp; P: portals
+      1–4: each slash on its own &nbsp;·&nbsp; R: switch grip &nbsp;·&nbsp; M: menu &nbsp;·&nbsp; C: character &nbsp;·&nbsp; P: portals &nbsp;·&nbsp; `: dev tools
     </div>
   </div>
 
   <!-- Menu icons (top-left). Each opens the side panel with the same number. -->
-  <nav id="icons" aria-label="Menus">
+  <nav id="icons" class="tiles" aria-label="Menus">
     <button type="button" data-panel="1" title="Menu & settings (key M)" aria-pressed="false">
       <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
         <rect x="3" y="3" width="7.5" height="7.5" rx="1.5" /><rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" />
@@ -65,6 +65,7 @@
         <dt>F</dt><dd>boost (while flying)</dd>
         <dt>V</dt><dd>camera: behind / first-person</dd>
         <dt>M / C / P</dt><dd>menu / character / portals</dd>
+        <dt>`</dt><dd>dev tools</dd>
         <dt>Esc</dt><dd>release mouse · close panel</dd>
       </dl>
     </section>
@@ -104,6 +105,46 @@
   <aside class="panel" id="panel-3" aria-label="Portals">
     <header><h2>Portals</h2><p>Step through to travel. The Hub is always open; every area you open gets a door there.</p></header>
     <section><h3>Go to</h3><div id="portal-list"></div></section>
+  </aside>
+  <!-- Dev tile (bottom-right) and panel 4: dev tools, sliding in from the right. Filled in by ui/devpanel.js. -->
+  <nav id="dev-icons" class="tiles" aria-label="Dev tools">
+    <button type="button" data-panel="4" title="Dev tools (key `)" aria-pressed="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M8 7l-5 5 5 5" /><path d="M16 7l5 5-5 5" /><path d="M13.5 4.5l-3 15" />
+      </svg>
+      <span class="num">`</span>
+    </button>
+  </nav>
+  <div id="dev-fps" hidden></div>
+  <aside class="panel right" id="panel-4" aria-label="Dev tools">
+    <header>
+      <h2>Dev</h2>
+      <div id="dev-tabs" role="tablist">
+        <button type="button" role="tab" data-tab="controls">Controls</button>
+        <button type="button" role="tab" data-tab="enemies">Enemies</button>
+      </div>
+    </header>
+    <div class="dev-tab" data-tab="controls">
+      <section class="dev-filter">
+        <input type="search" id="dev-filter" placeholder="Filter controls…" autocomplete="off" />
+        <label class="row">Changed only <input type="checkbox" id="dev-changed-only" /></label>
+        <div class="buttons"><button type="button" id="dev-reset">Reset all</button></div>
+      </section>
+      <div id="dev-controls"></div>
+    </div>
+    <div class="dev-tab" data-tab="enemies" hidden>
+      <!-- A see-through window: the glossary's model is drawn into the canvas behind it. -->
+      <div id="dev-specimen"><span>Drag to turn</span></div>
+      <section>
+        <p id="dev-specimen-info" class="note"></p>
+        <div class="buttons">
+          <button type="button" id="dev-resample">New sample</button>
+          <button type="button" id="dev-spawn-type">Spawn in front of her</button>
+        </div>
+        <label class="row">Walk on the spot <input type="checkbox" id="dev-walk" checked /></label>
+      </section>
+      <section><h3>Glossary</h3><div id="dev-glossary"></div></section>
+    </div>
   </aside>
   <div id="crosshair"></div>
   <!-- The map (top-right): drawn by ui/map.js. -->

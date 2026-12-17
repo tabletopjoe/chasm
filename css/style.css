@@ -34,16 +34,17 @@ canvas { display: block; }
 
 /* ---- Menu icons: translucent white, stacked in the top-left corner. ---- */
 #icons { position: fixed; left: 12px; top: 12px; display: flex; flex-direction: column; gap: 10px; z-index: 20; }
-#icons button {
+#dev-icons { position: fixed; right: 12px; bottom: 12px; z-index: 20; }
+.tiles button {
   position: relative; width: 40px; height: 40px; padding: 8px; cursor: pointer;
   border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 10px;
   background: rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.7);
   backdrop-filter: blur(4px); transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
-#icons button:hover { background: rgba(255, 255, 255, 0.18); color: #fff; border-color: rgba(255, 255, 255, 0.7); }
-#icons button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.85); color: #3a0d18; border-color: #fff; }
-#icons svg { width: 100%; height: 100%; display: block; }
-#icons .num {
+.tiles button:hover { background: rgba(255, 255, 255, 0.18); color: #fff; border-color: rgba(255, 255, 255, 0.7); }
+.tiles button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.85); color: #3a0d18; border-color: #fff; }
+.tiles svg { width: 100%; height: 100%; display: block; }
+.tiles .num {
   position: absolute; right: -5px; bottom: -5px; padding: 2px 4px; border-radius: 6px;
   font: bold 10px/1 system-ui, sans-serif; background: rgba(0, 0, 0, 0.6); color: #fff;
 }
@@ -127,3 +128,52 @@ canvas { display: block; }
   border: 1px solid rgba(255, 255, 255, 0.35); box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15);
 }
 #map-label { font: 600 10px/1 system-ui, sans-serif; letter-spacing: 0.12em; text-transform: uppercase; color: rgba(255, 255, 255, 0.75); text-shadow: 0 1px 2px #000; }
+
+/* ---- Dev panel (4): slides in from the right, beside the dev tile. ---- */
+.panel.right { left: auto; right: 64px; width: 340px; transform: translateX(calc(100% + 80px)); }
+.panel.right.open { transform: none; }
+#dev-icons .num { font-family: ui-monospace, monospace; }
+#dev-tabs { display: flex; gap: 6px; margin-top: 10px; }
+#dev-tabs button {
+  flex: 1; padding: 6px 8px; border-radius: 7px; cursor: pointer; font: 600 11px/1 system-ui, sans-serif; letter-spacing: 0.1em; text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.7); border: 1px solid rgba(255, 255, 255, 0.25); background: rgba(255, 255, 255, 0.06);
+}
+#dev-tabs button:hover { background: rgba(255, 255, 255, 0.16); color: #fff; }
+#dev-tabs button[aria-selected="true"] { background: rgba(255, 255, 255, 0.85); color: #3a0d18; border-color: #fff; }
+.dev-tab { display: flex; flex-direction: column; gap: 10px; }
+.dev-tab[hidden], .dev-tab section[hidden], .dev-row[hidden] { display: none; }
+#dev-controls { display: flex; flex-direction: column; gap: 10px; }
+.dev-filter input[type="search"] {
+  width: 100%; box-sizing: border-box; padding: 6px 9px; border-radius: 7px; font: inherit; color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.3); background: rgba(0, 0, 0, 0.3); outline: none;
+}
+.dev-filter input[type="search"]:focus { border-color: rgba(255, 255, 255, 0.7); }
+.dev-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 6px 0; padding-left: 8px; border-left: 2px solid transparent; }
+.dev-row.changed { border-left-color: #ffb84a; }      /* not at its default */
+.dev-row label { cursor: pointer; }
+.dev-row span { white-space: nowrap; }
+.dev-row output { width: 42px; }
+.dev-row select { font: inherit; color: #fff; background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.3); border-radius: 6px; padding: 3px 4px; }
+.dev-row.action button {
+  width: 100%; padding: 6px 8px; border-radius: 7px; cursor: pointer; color: #fff; font: inherit; text-align: left;
+  border: 1px solid rgba(255, 255, 255, 0.3); background: rgba(255, 255, 255, 0.1);
+}
+.dev-row.action button:hover { background: rgba(224, 36, 74, 0.6); }
+#dev-specimen { flex-shrink: 0; height: 260px; position: relative; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 8px; cursor: grab; touch-action: none; user-select: none; }
+#dev-specimen:active { cursor: grabbing; }
+#dev-specimen span { position: absolute; left: 10px; bottom: 8px; font-size: 11px; color: rgba(255, 255, 255, 0.6); }
+#dev-glossary { display: flex; flex-direction: column; gap: 8px; }
+.dev-card {
+  display: block; width: 100%; text-align: left; padding: 9px 10px; cursor: pointer; font: inherit; color: #fff;
+  border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.22); background: rgba(255, 255, 255, 0.06);
+}
+.dev-card:hover { background: rgba(255, 255, 255, 0.14); }
+.dev-card.on { border-color: rgba(255, 255, 255, 0.85); background: rgba(255, 255, 255, 0.16); }
+.dev-card b { font-size: 13px; }
+.dev-card .tag { margin-left: 8px; font: 11px ui-monospace, monospace; color: rgba(255, 255, 255, 0.5); }
+.dev-card .count { float: right; font-size: 11px; color: #ff8a8a; }
+.dev-card dl { margin-top: 6px; font-size: 11.5px; grid-template-columns: auto 1fr; }
+#dev-fps {
+  position: fixed; right: 64px; bottom: 22px; z-index: 5; pointer-events: none;
+  font: 600 11px/1 ui-monospace, monospace; color: rgba(255, 255, 255, 0.8); text-shadow: 0 1px 2px #000;
+}

@@ -33,6 +33,7 @@
 // =====================================================================
 import * as THREE from "three";
 import { mulberry32 } from "../core/math.js";
+import { dev } from "../core/dev.js";
 import { ENEMIES, ROCK_TONES } from "../data/actors.js";
 import { world } from "../world/world.js";
 import { makeRockGeometry } from "../world/scenery.js";
@@ -49,18 +50,22 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 const vA = new THREE.Vector3(), qA = new THREE.Quaternion();
 
 // ---- Parts: one destructible rock of an enemy ----
+// (A specimen — a display model for the dev glossary — has its own group
+// and flat ground, and isn't part of the world: nothing can hit it.)
 function addPart(e, geo, s, color) {
   const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, flatShading: true, roughness: 0.95 }));
   mesh.scale.setScalar(s);
   mesh.rotation.set(0, Math.random() * Math.PI * 2, 0);
   mesh.castShadow = mesh.receiveShadow = true;
-  world.root.add(mesh);
   const col = { x: 0, y: 0, z: 0, r: s * 0.85 };
   const rock = { id: `enemy:${serial++}`, mesh, col, s, stack: null, level: 0, alive: true, enemy: e };
+  if (e.specimen) { e.specimen.add(mesh); return rock; }
+  world.root.add(mesh);
   world.rocks.push(rock);
   world.colliders.push(col);
   return rock;
 }
+const groundAt = (e, x, z) => (e.specimen ? 0 : world.heightAt(x, z));
 function place(rock, x, y, z) {
   rock.mesh.position.set(x, y, z);
   rock.col.x = x; rock.col.y = y; rock.col.z = z;
@@ -97,6 +102,7 @@ const shadeOf = (tone, rand) => tone.clone().multiplyScalar(0.8 + rand() * 0.4).
 
 // ---- Wandering: walk to a random spot near home, wait, repeat. ----
 function pickTarget(e) {
+  if (e.specimen) return;
   const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * e.def.wander;
   const x = e.home.x + Math.cos(a) * r, z = e.home.z + Math.sin(a) * r;
   if (world.level.kind === "path") { // stay on the valley floor
@@ -130,7 +136,7 @@ const BODIES = {
     },
     update(e) {
       if (!e.rock.alive) return false;
-      const ground = world.heightAt(e.pos.x, e.pos.z);
+      const ground = groundAt(e, e.pos.x, e.pos.z);
       e.bounce = (e.bounce + e.moving * 1.6) % Math.PI;
       place(e.rock, e.pos.x, ground + e.s * 0.7 + Math.sin(e.bounce) * 0.12 * e.s, e.pos.z);
       // Roll: turn about the axis across its path, by distance / radius.
@@ -159,7 +165,7 @@ const BODIES = {
       const alive = e.stack.filter((r) => r.alive);
       if (!alive.length) return false;
       e.phase += e.moving * 2.2;
-      const ground = world.heightAt(e.pos.x, e.pos.z);
+      const ground = groundAt(e, e.pos.x, e.pos.z);
       const hop = Math.abs(Math.sin(e.phase)) * 0.18, sway = Math.sin(e.phase) * 0.12;
       const sx = Math.cos(e.heading), sz = -Math.sin(e.heading); // sideways
       let y = ground - 0.3 + hop;
@@ -197,7 +203,7 @@ const BODIES = {
       }
       e.alt += (e.target.y - e.alt) * (1 - Math.exp(-0.6 * dt)); // drift to the new height
       e.phase += dt;
-      const y = world.heightAt(e.pos.x, e.pos.z) + e.alt + Math.sin(e.phase * 1.3) * 0.4;
+      const y = groundAt(e, e.pos.x, e.pos.z) + e.alt + Math.sin(e.phase * 1.3) * 0.4;
       place(e.core, e.pos.x, y, e.pos.z);
       e.core.mesh.rotation.y += dt * 0.4;
       const R = e.s * 1.9;
@@ -279,7 +285,7 @@ const BODIES = {
           lift = Math.sin(Math.PI * leg.t) * e.s * 0.9;
           lifting++;
         }
-        const gy = world.heightAt(leg.foot.x, leg.foot.z);
+        const gy = groundAt(e, leg.foot.x, leg.foot.z);
         leg.foot.y = gy + lift;
         groundSum += gy;
         leg.hipX = hx; leg.hipZ = hz;
@@ -307,15 +313,27 @@ const BODIES = {
 };
 
 // ---- Spawning ----
-// A new enemy of `type` at (x, z), built and placed (awake).
-function makeEnemy(type, x, z, rand) {
+// The shared rock shapes, made the first time any enemy is.
+function ensureGeos() {
+  geos ??= (() => {
+    const r = mulberry32(4242);
+    return {
+      boulders: Array.from({ length: 6 }, () => makeRockGeometry(1, 0.6 + r() * 0.3, r)),
+      stacks: Array.from({ length: 6 }, () => makeRockGeometry(1, 0.8, r)),
+      caps: Array.from({ length: 3 }, () => makeRockGeometry(1, 0.45, r)),
+    };
+  })();
+}
+// A new enemy of `type` at (x, z), built and placed (awake). specimen: a
+// group to build it in instead of the world (see addPart).
+function makeEnemy(type, x, z, rand, specimen = null) {
   const def = ENEMIES[type];
   if (!def) throw new Error(`No enemy type "${type}" in data/actors.js`);
   const e = {
     type, def, body: def.body,
     pos: new THREE.Vector3(x, 0, z), home: new THREE.Vector3(x, 0, z), target: new THREE.Vector3(),
     heading: rand() * Math.PI * 2, speed: def.speed[0] + rand() * (def.speed[1] - def.speed[0]),
-    wait: rand() * 2, moving: 0, dt: 0.016, phase: rand() * 10, bounce: 0, awake: true,
+    wait: rand() * 2, moving: 0, dt: 0.016, phase: rand() * 10, bounce: 0, awake: true, specimen,
   };
   BODIES[def.body].build(e, rand, toneOf(rand));
   pickTarget(e);
@@ -323,8 +341,9 @@ function makeEnemy(type, x, z, rand) {
   return e;
 }
 
-// Free a roaming monster she's left behind: its living parts out of the
-// world and their materials freed (the rock shapes are shared: kept).
+// Free an enemy (a roaming one she's left behind, or a dev clear-out):
+// its living parts out of the world and their materials freed (the rock
+// shapes are shared: kept).
 function removeEnemy(e) {
   setAwake(e, false); // out of world.colliders / world.rocks
   for (const r of partsOf(e)) if (r.alive) { r.mesh.removeFromParent(); r.mesh.material.dispose(); }
@@ -365,10 +384,12 @@ function updateSpawner(dt, at) {
   }
   if (!roam.primed) {
     roam.primed = true;
-    for (; count < roam.max; count++) spawnRoamer(at);
+    for (; count < Math.round(roam.max * (dev.roamScale ?? 1)); count++) spawnRoamer(at);
   }
   roam.timer -= dt;
-  if (count < roam.max && roam.timer <= 0) {
+  const max = Math.round(roam.max * (dev.roamScale ?? 1));
+  for (let i = enemies.length - 1; count > max && i >= 0; i--) if (enemies[i].roaming) { removeEnemy(enemies[i]); count--; } // (turned down in dev)
+  if (count < max && roam.timer <= 0) {
     spawnRoamer(at);
     roam.timer = rnd(...roam.every);
   }
@@ -381,14 +402,7 @@ function updateSpawner(dt, at) {
 export function spawnEnemies(level) {
   enemies.length = 0;
   roam = level.spawns ? { ...level.spawns, timer: 0, primed: false } : null;
-  geos ??= (() => {
-    const r = mulberry32(4242);
-    return {
-      boulders: Array.from({ length: 6 }, () => makeRockGeometry(1, 0.6 + r() * 0.3, r)),
-      stacks: Array.from({ length: 6 }, () => makeRockGeometry(1, 0.8, r)),
-      caps: Array.from({ length: 3 }, () => makeRockGeometry(1, 0.45, r)),
-    };
-  })();
+  ensureGeos();
   const rand = mulberry32(level.seed + 99);
   for (const { type, count, along } of level.enemies ?? []) {
     for (let i = 0; i < count; i++) {
@@ -411,7 +425,54 @@ export function updateEnemies(dt, playerPos) {
       else if (d > SLEEP_RANGE) { setAwake(e, false); continue; }
     }
     e.dt = dt;
+    if (dev.freezeEnemies) { e.moving = 0; continue; }
     wander(e, dt);
     if (!BODIES[e.body].update(e, dt)) enemies.splice(i, 1); // nothing left standing
   }
+}
+
+// ---- Dev tools ----
+// Every type, for the glossary: { id, ...definition }.
+export const enemyTypes = () => Object.entries(ENEMIES).map(([id, def]) => ({ id, ...def }));
+
+// A display model of `type` built in its own group, standing at the
+// origin on flat ground, for the dev glossary. step(dt, walking) animates
+// it (walking: on the spot, as if on a treadmill). dispose() frees it.
+export function buildSpecimen(type, seed = 1) {
+  ensureGeos();
+  const group = new THREE.Group(), body = new THREE.Group();
+  group.add(body);
+  const e = makeEnemy(type, 0, 0, mulberry32(seed), body);
+  e.heading = Math.PI / 2; // walking toward +x: across the view
+  return {
+    group, enemy: e,
+    // Its size: the radius of a sphere round its parts, and their middle height.
+    measure() {
+      const box = new THREE.Box3().setFromObject(body), size = new THREE.Vector3(), mid = new THREE.Vector3();
+      box.getSize(size); box.getCenter(mid);
+      return { radius: size.length() / 2, midY: mid.y, height: box.max.y };
+    },
+    step(dt, walking) {
+      e.dt = dt;
+      e.moving = walking ? e.speed * dt : 0;
+      e.pos.x += Math.sin(e.heading) * e.moving;
+      e.pos.z += Math.cos(e.heading) * e.moving;
+      BODIES[e.body].update(e, dt);
+      body.position.set(-e.pos.x, 0, -e.pos.z); // keep it centred while it walks
+    },
+    dispose() { body.traverse((o) => o.material?.dispose()); group.removeFromParent(); },
+  };
+}
+
+// Put a real `type` enemy into the world at (x, z), awake.
+export function spawnEnemyAt(type, x, z) {
+  ensureGeos();
+  const e = makeEnemy(type, x, z, Math.random);
+  enemies.push(e);
+  return e;
+}
+
+// Remove every enemy in the level (roaming ones come back from the spawner).
+export function clearEnemies() {
+  for (let i = enemies.length - 1; i >= 0; i--) removeEnemy(enemies[i]);
 }

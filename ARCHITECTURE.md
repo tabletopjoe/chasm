@@ -17,6 +17,7 @@ js/core/              engine-level, game-agnostic
   events.js           event bus (on / emit)
   settings.js         saved player settings
   save.js             saving the game: systems register a saver; autosave every few seconds and on close
+  dev.js              dev-mode values (`dev.x`, readable from any layer) and the control registry
   math.js             seeded RNG, noise, easing
 js/data/              content as plain data: no Three.js objects, no logic
   levels.js           level definitions
@@ -51,7 +52,10 @@ js/combat/            her abilities
   impact.js           Q held: her body cuts what it touches; with boost, a rocket spear (energy per contact)
 js/game/              ties the lower layers together for whole-game actions
   travel.js           changing level: portal menu + hub doors, unlocked portals, arrival spot, fade events, saving which level
-js/ui/                DOM screens: panels (menus + overlay, portals P), preview, hud, map (top-right; each level kind sets `world.map`)
+js/dev/               dev tools (a top layer, like ui)
+  tools.js            declares every dev control; per-frame dev helpers (collider wireframes, fps, infinite energy)
+js/ui/                DOM screens: panels (menus + overlay, portals P), preview, hud, map (top-right; each level kind sets `world.map`),
+                      devpanel (bottom-right tile / `: Controls tab, Enemies glossary with a live model)
 ```
 
 ## Rules (keep these and the structure keeps holding)
@@ -66,7 +70,9 @@ js/ui/                DOM screens: panels (menus + overlay, portals P), preview,
    reaches across world, actors, player and combat at once.
    Within combat, ability modules (combo, beam, orb) don't import each
    other; `combat.js` holds the rules between them. `ui` can read anything,
-   but nothing outside `ui` imports it except `main.js`.
+   but nothing outside `ui` imports it except `main.js`. `dev/` is the same
+   kind of top layer (ui may use it). Lower layers that react to a dev
+   switch read `dev.x` from `core/dev.js`; they never import `dev/`.
 2. **`main.js` owns the frame.** Modules export `update…(dt)` functions;
    only `main.js` calls them, in the order written in `frame()`. A module
    never calls another module's per-frame update.

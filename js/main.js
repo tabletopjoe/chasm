@@ -10,6 +10,7 @@ import * as THREE from "three";
 import { renderer, scene, camera, time } from "./core/engine.js";
 import { look } from "./core/input.js";
 import { settings } from "./core/settings.js";
+import { dev } from "./core/dev.js";
 import { on } from "./core/events.js";
 import { registerSaver, loadGame, startAutosave } from "./core/save.js";
 import { world, loadLevel, updateWorld } from "./world/world.js";
@@ -31,6 +32,8 @@ import { initPanels, togglePanel } from "./ui/panels.js";
 import { initPreview, renderPreview } from "./ui/preview.js";
 import { updateHud, updateGauges } from "./ui/hud.js";
 import { initMap, updateMap } from "./ui/map.js";
+import { initDevTools, updateDev } from "./dev/tools.js";
+import { initDevPanel, renderDevPanel } from "./ui/devpanel.js";
 
 // ---- Build the world and the player. ----
 // Always starts in the homeland (her armour's reflections come from its
@@ -54,7 +57,9 @@ loadGame();
 startAutosave();
 
 // ---- Wire up input. Menus first, so an open menu gets keys before the game. ----
+initDevTools();   // declares the dev panel's controls (before the panel draws them)
 initPanels();
+initDevPanel();
 initPreview();
 initMap();
 initControls();
@@ -63,7 +68,8 @@ initControls();
 const clock = new THREE.Clock();
 function frame() {
   requestAnimationFrame(frame);
-  const dt = Math.min(clock.getDelta(), 0.05); // clamp so a tab switch doesn't teleport you
+  const realDt = Math.min(clock.getDelta(), 0.05); // clamp so a tab switch doesn't teleport you
+  const dt = realDt * dev.timeScale;                // dev panel: slow motion / pause
   time.elapsed += dt;
 
   // Move, then pose her where she ended up.
@@ -88,13 +94,15 @@ function frame() {
   updateCamera(dt, boostFrac);
   const p = player.pos;
   updateWorld(dt, p.x, p.z);
+  updateDev(realDt);             // dev tools (after the world: may override its fog)
   world.sun.position.copy(p).addScaledVector(world.sunDir, 150);
   world.sun.target.position.copy(p);
   updateGauges();
   updateHud();
   updateMap();
   renderer.render(scene, camera);
-  renderPreview(dt);
+  renderPreview(realDt);
+  renderDevPanel(realDt);
 }
 
 // Compile every shader up front — the effects too, briefly made visible

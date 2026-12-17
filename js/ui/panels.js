@@ -1,10 +1,11 @@
 // =====================================================================
 // Menu panels and the "Click to play" overlay. Icons top-left toggle
-// side panels (M = 1 menu & settings, C = 2 character, P = 3 portals). Opening one frees
+// side panels (M = 1 menu & settings, C = 2 character, P = 3 portals);
+// the tile bottom-right opens the dev panel (` = 4, ui/devpanel.js) from the right. Opening one frees
 // the mouse (so you can click in it) and keeps keys away from the game;
 // the world keeps running. Clicking the world closes it and resumes.
 //
-// To add panel N: add an icon button (data-panel="N") and an
+// To add panel N: add a tile button (data-panel="N") and an
 // <aside class="panel" id="panel-N"> to index.html, and a key in PANEL_KEYS.
 // =====================================================================
 import { renderer } from "../core/engine.js";
@@ -16,11 +17,11 @@ import { player, spawnPlayer } from "../player/movement.js";
 import { LEVELS } from "../data/levels.js";
 import { destinations, travelTo } from "../game/travel.js";
 
-const PANEL_KEYS = { KeyM: 1, KeyC: 2, KeyP: 3 };
+const PANEL_KEYS = { KeyM: 1, KeyC: 2, KeyP: 3, Backquote: 4 };
 export const ui = { panel: 0 }; // which side panel is open (0 = none)
 
 const panels = Object.fromEntries([...document.querySelectorAll(".panel")].map((el) => [Number(el.id.replace("panel-", "")), el]));
-const iconButtons = [...document.querySelectorAll("#icons button")];
+const iconButtons = [...document.querySelectorAll(".tiles button[data-panel]")];
 const overlay = document.getElementById("overlay");
 const crosshair = document.getElementById("crosshair");
 
@@ -74,6 +75,10 @@ export function initPanels() {
   // Runs before the game's key handlers: panel keys toggle panels, and
   // while a panel is open the game ignores keys (Esc closes the panel).
   onKeyDown((ev) => {
+    if (ev.target?.matches?.("input[type=search], input[type=text], textarea")) { // typing in a box (the dev filter): keys are letters
+      if (ev.code === "Escape") ev.target.blur();
+      return true;
+    }
     const plain = !ev.repeat && !ev.ctrlKey && !ev.altKey && !ev.metaKey;
     const panelKey = PANEL_KEYS[ev.code];
     if (panelKey && plain) { togglePanel(panelKey); return true; }
