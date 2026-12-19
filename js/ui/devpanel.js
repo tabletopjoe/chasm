@@ -136,6 +136,7 @@ const glossary = document.getElementById("dev-glossary");
 const specInfo = document.getElementById("dev-specimen-info");
 const walkBox = document.getElementById("dev-walk");
 let selected = null;           // type id
+let expanded = null;           // the type whose glossary card is open (null: all closed)
 let seed = 1;
 let spec = null;               // { group, step, measure, … } from buildSpecimen
 let framing = null;            // its size when built: { radius, midY } (fixed, so the view doesn't pump as it walks)
@@ -168,7 +169,7 @@ function select(id, newSeed = seed) {
   framing = spec.measure();
   const r = Math.max(4, framing.radius * 2.2);
   view.floor.scale.setScalar(r); view.rings.scale.setScalar(r);
-  for (const card of glossary.children) card.classList.toggle("on", card.dataset.id === id);
+  for (const card of glossary.children) { card.classList.toggle("on", card.dataset.id === id); card.classList.toggle("open", card.dataset.id === expanded); }
   const t = enemyTypes().find((d) => d.id === id);
   specInfo.textContent = `${t.name} · sample ${seed} · ${(spec.enemy.s ?? spec.enemy.stack?.[0]?.s ?? 1).toFixed(2)} size`;
 }
@@ -176,20 +177,26 @@ function select(id, newSeed = seed) {
 function fillGlossary() {
   const alive = {};
   for (const e of enemies) alive[e.type] = (alive[e.type] ?? 0) + 1;
-  const fmt = (v) => (!Array.isArray(v) ? String(v)
-    : v.length === 2 && v.every((x) => typeof x === "number") ? `${v[0]}–${v[1]}`
-    : `${v.length} options`);
+  const fmt = (v) => (Array.isArray(v) ? (v.length === 2 && v.every((x) => typeof x === "number") ? `${v[0]}–${v[1]}` : `${v.length} options`)
+    : v && typeof v === "object" ? Object.entries(v).map(([k, x]) => `${k} ${fmt(x)}`).join(" · ") // e.g. attack: notice 150 · damage 12 · …
+    : String(v));
   const STANDARD = new Set(["id", "name", "body", "size", "speed", "wander"]);
+  // One row per type, by name; click a row to show it (in the window
+  // above) and open its card of details, click again to close the card.
   glossary.replaceChildren(...enemyTypes().map((t) => {
-    const card = document.createElement("button");
-    card.type = "button"; card.className = "dev-card"; card.dataset.id = t.id;
+    const card = document.createElement("div");
+    card.className = "dev-card"; card.dataset.id = t.id;
     const extras = Object.entries(t).filter(([k]) => !STANDARD.has(k)).map(([k, v]) => `<dt>${k}</dt><dd>${fmt(v)}</dd>`).join("");
-    card.innerHTML = `<b></b><span class="tag"></span><span class="count"></span>
-      <dl><dt>size</dt><dd>${fmt(t.size)}</dd><dt>speed</dt><dd>${fmt(t.speed)}</dd><dt>wander</dt><dd>${t.wander}</dd>${extras}</dl>`;
+    card.innerHTML = `<button type="button" class="dev-row-name"><b></b></button>
+      <div class="dev-card-body"><span class="tag"></span><span class="count"></span>
+      <dl><dt>size</dt><dd>${fmt(t.size)}</dd><dt>speed</dt><dd>${fmt(t.speed)}</dd><dt>wander</dt><dd>${t.wander}</dd>${extras}</dl></div>`;
     card.querySelector("b").textContent = t.name;
     card.querySelector(".tag").textContent = `${t.id} · ${t.body}`;
     card.querySelector(".count").textContent = alive[t.id] ? `${alive[t.id]} in this level` : "";
-    card.addEventListener("click", () => select(t.id, 1));
+    card.querySelector("button").addEventListener("click", () => {
+      expanded = expanded === t.id ? null : t.id;
+      select(t.id, t.id === selected ? seed : 1);
+    });
     return card;
   }));
   select(selected ?? enemyTypes()[0].id);

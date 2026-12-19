@@ -17,6 +17,8 @@
 //   travel:leaving { to }          she's about to change level (the screen fades out; game/travel.js)
 //   travel:arrived { id, name }    she's in the new level (fade back in)
 //   portal:unlocked { id }         an area's portal opened: it's in the portal menu and has a hub door
+//   player:hit     { damage, from, by }  an enemy touched her (actors/enemies.js); main.js knocks her back and hurts her
+//   player:down    {}             she ran out of health: knocked out, back at the level's start
 // =====================================================================
 const listeners = new Map(); // name → Set of handlers
 

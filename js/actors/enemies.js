@@ -20,7 +20,10 @@
 //           of the body, and it all comes down. Cut faces glow.
 //
 // Brains are simple for now: pick a random spot near home, go there,
-// wait a moment, repeat. They don't notice her yet.
+// wait a moment, repeat. A type with an `attack` (data/actors.js) goes
+// for her when she comes near: it chases her, and touching her hurts
+// her (the event "player:hit": main.js applies it). Then it backs off a
+// while and comes again. Dev: `dev.enemiesAttack` off, and none do.
 //
 // Only enemies within ACTIVE_RANGE of her are awake. Further out they're
 // dormant: hidden, not solid (their parts leave world.colliders /
@@ -37,6 +40,7 @@
 import * as THREE from "three";
 import { mulberry32 } from "../core/math.js";
 import { dev } from "../core/dev.js";
+import { emit } from "../core/events.js";
 import { ENEMIES, ROCK_TONES } from "../data/actors.js";
 import { world } from "../world/world.js";
 import { makeRockGeometry } from "../world/scenery.js";
@@ -134,16 +138,59 @@ function wander(e, dt) {
   e.moving = 0;
   if (e.wait > 0) { e.wait -= dt; return; }
   const dx = e.target.x - e.pos.x, dz = e.target.z - e.pos.z, d = Math.hypot(dx, dz);
-  if (d < 1.5) { e.wait = e.def.restless ? 0 : rnd(0.8, 3.5); pickTarget(e); return; }
+  if (d < 1.5 && !e.hunting) { e.wait = e.def.restless ? 0 : rnd(0.8, 3.5); pickTarget(e); return; }
   // Turn toward the target (no instant spins), then walk the way it faces.
   let turn = Math.atan2(dx, dz) - e.heading;
   turn = Math.atan2(Math.sin(turn), Math.cos(turn));
-  e.heading += Math.sign(turn) * Math.min(Math.abs(turn), (e.turn ?? e.def.turn ?? 2.2) * dt);
-  const step = e.speed * dt * (Math.abs(turn) > 1.2 && !e.def.restless ? 0.3 : 1); // slow down to turn sharply (the restless swing round wide)
+  const chase = e.hunting ? e.def.attack.chase ?? 1.5 : 1; // after her: faster, and turning quicker
+  e.heading += Math.sign(turn) * Math.min(Math.abs(turn), (e.turn ?? e.def.turn ?? 2.2) * chase * dt);
+  const step = e.speed * chase * dt * (Math.abs(turn) > 1.2 && !e.def.restless ? 0.3 : 1); // slow down to turn sharply (the restless swing round wide)
   const dir = e.heading + (e.weave ?? 0); // (a serpent weaves side to side as it goes)
   e.pos.x += Math.sin(dir) * step;
   e.pos.z += Math.cos(dir) * step;
   e.moving = step;
+}
+
+// ---- Attacking her ----
+// Her shape, for touching (main.js passes her collision capsule's
+// size): a hit lands a little before her capsule and a part would meet.
+const her = { radius: 0.5, height: 1.8 };
+const TOUCH = 0.6; // (the margin: she's pushed out of anything solid, so contact is never deeper than that)
+
+// Is she close enough to go for? If so its target is her (and, for a
+// flyer or serpent, her height). After a hit it leaves her alone for
+// its cooldown: a serpent carries on the way it was going (a swoop past),
+// anything else wanders off and comes back.
+function think(e, dt, at) {
+  const atk = e.def.attack;
+  e.hunting = false;
+  if (!atk || e.specimen || !dev.enemiesAttack) return;
+  if (e.cool > 0) { e.cool -= dt; return; }
+  const d = Math.hypot(at.x - e.pos.x, at.z - e.pos.z);
+  if (d > atk.notice * (e.reach ?? 1)) return;
+  e.hunting = true; e.wait = 0;
+  e.target.x = at.x; e.target.z = at.z;
+  if (e.altRange) e.target.y = Math.max(e.altMin ?? 1.5, at.y + her.height * 0.5 - groundAt(e, at.x, at.z));
+}
+
+// Touching her? (A serpent bites: only its head counts.) Then hurt her.
+function strike(e, at) {
+  if (!e.hunting) return;
+  const lo = at.y + her.radius, hi = at.y + her.height - her.radius; // her capsule's centre line
+  for (const r of e.segs ? [e.segs[0]] : partsOf(e)) {
+    if (!r?.alive) continue;
+    const c = r.col, reach = c.r + her.radius + TOUCH;
+    if (Math.hypot(c.x - at.x, Math.min(hi, Math.max(lo, c.y)) - c.y, c.z - at.z) > reach) continue;
+    vA.set(c.x, c.y, c.z);
+    emit("player:hit", { damage: Math.round(e.def.attack.damage * (e.hitScale ?? 1)), from: vA.clone(), by: e.type });
+    e.cool = rnd(...e.def.attack.cooldown);
+    e.hunting = false;
+    if (e.def.restless) { // swoop on past, well beyond her
+      const far = (e.wanderR ?? e.def.wander) * 0.6;
+      e.target.set(e.pos.x + Math.sin(e.heading) * far, e.target.y, e.pos.z + Math.cos(e.heading) * far);
+    } else pickTarget(e);
+    return;
+  }
 }
 
 // ---- Bodies: build, and move each frame ----
@@ -231,7 +278,7 @@ const BODIES = {
         for (const sat of e.sats) if (sat.rock.alive) drop(e, sat.rock); // no core: they fall
         return false;
       }
-      e.alt += (e.target.y - e.alt) * (1 - Math.exp(-0.6 * dt)); // drift to the new height
+      e.alt += (e.target.y - e.alt) * (1 - Math.exp(-(e.hunting ? 2 : 0.6) * dt)); // drift to the new height (quickly, after her)
       e.phase += dt;
       const y = groundAt(e, e.pos.x, e.pos.z) + e.alt + Math.sin(e.phase * 1.3) * 0.4;
       place(e.core, e.pos.x, y, e.pos.z);
@@ -266,6 +313,9 @@ const BODIES = {
       e.turn = (d.turn ?? 2.2) / big ** 0.8;     // giants swing round in wide arcs, never coiling up…
       e.wanderR = d.wander * Math.min(big, 4);   // …and roam further
       e.trailStep = TRAIL_STEP * Math.max(1, e.s / 4);
+      e.reach = Math.min(big, 4);                // notices her from further off…
+      e.hitScale = Math.sqrt(big);               // …and bites harder
+      e.altMin = e.s * 0.9;                      // (hunting her low over the water, not into it)
       const [skinHex, glowHex] = d.colors[Math.floor(rand() * d.colors.length)];
       const glow = new THREE.Color(glowHex);
       const skin = addScales(new THREE.MeshStandardMaterial({ color: skinHex, emissive: glow, emissiveIntensity: 0.08, flatShading: true, roughness: 0.38, metalness: 0.25 }));
@@ -339,7 +389,9 @@ const BODIES = {
       e.phase += dt;
       // The head is where the brain is (weaving: wander() swings its
       // direction side to side by e.weave), at its height, rising and falling.
-      e.weave = Math.sin(e.phase * e.swayFreq * 2) * (e.weaveAmp ?? 0.85);
+      // Hunting her it steadies: less weave and bob, straight at her height.
+      e.focus = (e.focus ?? 0) + ((e.hunting ? 1 : 0) - (e.focus ?? 0)) * (1 - Math.exp(-2 * dt));
+      e.weave = Math.sin(e.phase * e.swayFreq * 2) * (e.weaveAmp ?? 0.85) * (1 - 0.75 * e.focus);
       let hy;
       const B = e.breach;
       if (B) { // rolling up out of the sea and down again (a new height each time it comes up)
@@ -348,8 +400,8 @@ const BODIES = {
         if (was < 0 && Math.sin(B.t) >= 0 && Math.cos(B.t) > 0) B.hi = e.s * (3 + Math.random() * 3);
         hy = groundAt(e, e.pos.x, e.pos.z) + B.lo + (B.hi - B.lo) * (0.5 + 0.5 * Math.sin(B.t));
       } else {
-        e.alt += (e.target.y - e.alt) * (1 - Math.exp(-0.3 * dt));
-        hy = groundAt(e, e.pos.x, e.pos.z) + e.alt + Math.sin(e.phase * 0.9) * e.s * 1.6;
+        e.alt += (e.target.y - e.alt) * (1 - Math.exp(-(e.hunting ? 1.5 : 0.3) * dt));
+        hy = groundAt(e, e.pos.x, e.pos.z) + e.alt + Math.sin(e.phase * 0.9) * e.s * 1.6 * (1 - 0.85 * e.focus);
       }
       place(segs[0], e.pos.x, hy, e.pos.z);
       // Drop a trail point when the head has moved on a step (reusing the oldest).
@@ -592,7 +644,8 @@ export function spawnEnemies(level) {
 }
 
 // Each frame (main.js): spawn, wander, move bodies, and clear out the destroyed.
-export function updateEnemies(dt, playerPos) {
+export function updateEnemies(dt, playerPos, herRadius, herHeight) {
+  her.radius = herRadius ?? her.radius; her.height = herHeight ?? her.height;
   if (roam) updateSpawner(dt, playerPos);
   for (let i = enemies.length - 1; i >= 0; i--) {
     const e = enemies[i];
@@ -602,9 +655,11 @@ export function updateEnemies(dt, playerPos) {
       else if (d > SLEEP_RANGE) { setAwake(e, false); continue; }
     }
     e.dt = dt;
-    if (dev.freezeEnemies) { e.moving = 0; continue; }
+    if (dev.freezeEnemies) { e.moving = 0; e.hunting = false; continue; }
+    think(e, dt, playerPos);
     wander(e, dt);
-    if (!BODIES[e.body].update(e, dt)) enemies.splice(i, 1); // nothing left standing
+    if (!BODIES[e.body].update(e, dt)) { enemies.splice(i, 1); continue; } // nothing left standing
+    strike(e, playerPos);
   }
 }
 

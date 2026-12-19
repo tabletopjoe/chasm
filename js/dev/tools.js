@@ -4,7 +4,7 @@
 // need something done each frame are done in updateDev().
 //
 // Most controls are just values other modules read (`dev.freezeEnemies`
-// in actors/enemies.js, `dev.timeScale` in main.js, `dev.noBounds` in
+// and `dev.enemiesAttack` in actors/enemies.js, `dev.invulnerable` and `dev.timeScale` in main.js, `dev.noBounds` in
 // player/movement.js); those modules stay in charge of what the value
 // means. To add a tool: declare it below, read `dev.<id>` where it
 // matters.
@@ -30,8 +30,12 @@ export function initDevTools() {
   devControl({ id: "infiniteEnergy", group: "Player", label: "Infinite crystal energy", type: "toggle", value: false });
   devControl({ id: "noBounds", group: "Player", label: "Ignore level edges", type: "toggle", value: false,
     hint: "No invisible walls or height limit." });
+  devControl({ id: "invulnerable", group: "Player", label: "Invulnerable", type: "toggle", value: false,
+    hint: "Hits still knock her about, but take no health." });
 
   // ---- Enemies ----
+  devControl({ id: "enemiesAttack", group: "Enemies", label: "Enemies attack her", type: "toggle", value: true,
+    hint: "Off: they ignore her and just wander." });
   devControl({ id: "freezeEnemies", group: "Enemies", label: "Freeze enemies", type: "toggle", value: false,
     hint: "They stop where they are (still solid and breakable)." });
   devControl({ id: "roamScale", group: "Enemies", label: "Roaming monsters", type: "slider", value: 1, min: 0, max: 4, step: 0.25, unit: "×",

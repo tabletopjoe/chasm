@@ -11,7 +11,7 @@ import { renderer, scene, camera, time } from "./core/engine.js";
 import { look } from "./core/input.js";
 import { settings } from "./core/settings.js";
 import { dev } from "./core/dev.js";
-import { on } from "./core/events.js";
+import { on, emit } from "./core/events.js";
 import { registerSaver, loadGame, startAutosave } from "./core/save.js";
 import { world, loadLevel, updateWorld } from "./world/world.js";
 import { updateDestruction } from "./world/destruction.js";
@@ -20,9 +20,10 @@ import { applyFxLight } from "./fx/light.js";
 import { updateParticles } from "./fx/particles.js";
 import { character, buildCharacter } from "./player/body.js";
 import { animateCharacter, pose } from "./player/animate.js";
-import { player, spawnPlayer, updateMovement, savePlayer, loadPlayer } from "./player/movement.js";
+import { player, spawnPlayer, updateMovement, savePlayer, loadPlayer, knockPlayer } from "./player/movement.js";
+import { PLAYER_RADIUS, PLAYER_HEIGHT } from "./player/config.js";
 import { placeCharacter, updateCamera, boostFraction } from "./player/camera.js";
-import { updateStats } from "./player/stats.js";
+import { stats, updateStats, hurt, restoreHealth } from "./player/stats.js";
 import { initControls } from "./player/controls.js";
 import * as combat from "./combat/combat.js";
 import { travelTo, updateTravel, saveTravel, loadTravel } from "./game/travel.js";
@@ -56,6 +57,21 @@ registerSaver("player", { save: savePlayer, load: loadPlayer });
 loadGame();
 startAutosave();
 
+// ---- Enemies hitting her (actors/enemies.js announces it). ----
+// Knocked back, and hurt (not with the dev panel's "Invulnerable" on).
+// Out of health: knocked out, and back at the level's start, healed
+// (and safe for a few seconds).
+on("player:hit", ({ damage, from }) => {
+  knockPlayer(from, 9 + damage * 0.5);
+  if (!hurt(dev.invulnerable ? 0 : damage)) return;
+  restoreHealth();
+  stats.down = 2.5;
+  stats.sinceHurt = -3; // a few seconds' grace to get her bearings
+  spawnPlayer();
+  emit("player:moved", { pos: player.pos });
+  emit("player:down", {});
+});
+
 // ---- Wire up input. Menus first, so an open menu gets keys before the game. ----
 initDevTools();   // declares the dev panel's controls (before the panel draws them)
 initPanels();
@@ -77,7 +93,7 @@ function frame() {
   const boostFrac = boostFraction();
   placeCharacter();
   updateTravel(dt);              // stepped through a portal door?
-  updateEnemies(dt, player.pos); // before the attacks, so hits test where they are now
+  updateEnemies(dt, player.pos, PLAYER_RADIUS, PLAYER_HEIGHT); // before the attacks, so hits test where they are now
   combat.updateAttacks(dt);
   updateStats(dt);
   combat.updateSword(dt);

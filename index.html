@@ -117,13 +117,9 @@
   </nav>
   <div id="dev-fps" hidden></div>
   <aside class="panel right" id="panel-4" aria-label="Dev tools">
-    <header>
-      <h2>Dev</h2>
-      <div id="dev-tabs" role="tablist">
-        <button type="button" role="tab" data-tab="controls">Controls</button>
-        <button type="button" role="tab" data-tab="enemies">Enemies</button>
-      </div>
-    </header>
+    <!-- The panel's contents scroll; the tabs stand beside them, on the right edge, read sideways. -->
+    <div class="dev-body">
+    <header><h2>Dev</h2></header>
     <div class="dev-tab" data-tab="controls">
       <section class="dev-filter">
         <input type="search" id="dev-filter" placeholder="Filter controls…" autocomplete="off" />
@@ -145,12 +141,20 @@
       </section>
       <section><h3>Glossary</h3><div id="dev-glossary"></div></section>
     </div>
+    </div>
+    <div id="dev-tabs" role="tablist" aria-orientation="vertical">
+      <button type="button" role="tab" data-tab="controls">Controls</button>
+      <button type="button" role="tab" data-tab="enemies">Enemies</button>
+    </div>
   </aside>
   <div id="crosshair"></div>
   <!-- The map (top-right): drawn by ui/map.js. -->
   <div id="map-wrap"><canvas id="map"></canvas><div id="map-label"></div></div>
   <div id="fade"></div>
   <div id="place-name"></div>
+  <!-- Hurt: a red edge to the screen when she's hit (ui/hud.js), and the knocked-out notice. -->
+  <div id="hurt"></div>
+  <div id="knocked-out">Knocked out</div>
   <div id="hud"></div>
   <div id="gauges">
     <div class="col"><span class="label" title="Crystal energy (placeholder name)">✦</span><div id="crystal-bar" class="gauge" title="Crystal energy"><i></i></div></div>

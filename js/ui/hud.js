@@ -12,11 +12,14 @@ import { impact } from "../combat/combat.js";
 const hud = document.getElementById("hud");
 const crystalBar = document.getElementById("crystal-bar"), crystalFill = crystalBar.querySelector("i");
 const healthFill = document.querySelector("#health-bar i");
+const hurtEl = document.getElementById("hurt"), downEl = document.getElementById("knocked-out");
 
 export function updateGauges() {
   crystalFill.style.height = (100 * stats.energy / ENERGY_MAX).toFixed(1) + "%";
   crystalBar.classList.toggle("spent", stats.flash > 0);
   healthFill.style.width = (100 * stats.health / stats.healthMax).toFixed(1) + "%";
+  hurtEl.style.opacity = stats.hurtFlash.toFixed(2);
+  downEl.classList.toggle("show", stats.down > 0);
 }
 
 export function updateHud() {

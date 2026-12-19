@@ -28,6 +28,13 @@
 // Optional for any type:
 //   turn      how fast it can turn (radians / s; default 2.2)
 //   restless  true = never stops to wait between places
+//   attack    { notice, damage, cooldown: [min, max], chase }: it goes for
+//             her when she comes within `notice` (× its size past
+//             ordinary, for serpents), at `chase` × its speed, and hits
+//             her (`damage` health, and a knock back) when it touches her
+//             (a serpent: with its head, a bite). Then it backs off for
+//             `cooldown` seconds (a serpent swoops on past and comes round
+//             again). Dev panel: "Enemies attack her" turns it all off.
 //
 // Where they appear is in each level's `enemies` list (data/levels.js).
 // =====================================================================
@@ -56,6 +63,7 @@ export const ENEMIES = {
     colossus: { chance: 0.07, scale: [11, 13] }, // about 1 in 14: ~12×, rising out of the sea
     segments: [22, 32],               // head + body + tail: about 40–110 units long (giants up to ~500)
     speed: [7, 12], wander: 160, turn: 0.8, restless: true,
+    attack: { notice: 150, damage: 12, cooldown: [3, 6], chase: 1.8 }, // a bite; giants hit harder (damage × √size)
     altitude: [3, 22],                // height above the water it swims at (bigger ones higher)
     colors: [                         // [skin, glow] — skin shows at the scales' rims and belly; the glow lights its eyes, fins, and the inside when cut
       [0x1b5e63, 0x6ffff0],           // sea teal, cyan
@@ -68,22 +76,26 @@ export const ENEMIES = {
   rockling: {
     name: "Rockling", body: "roller",
     size: [0.35, 2.4], speed: [2.5, 4.5], wander: 30,
+    attack: { notice: 28, damage: 6, cooldown: [1.5, 2.5], chase: 1.6 }, // rolls into her
   },
   pile: {
     name: "Rock pile", body: "pile",
     rocks: [3, 6],                    // stacked rocks, the top one a wide cap
     size: [0.45, 2.6], speed: [1.2, 2.2], wander: 30,
+    attack: { notice: 22, damage: 8, cooldown: [2, 3], chase: 1.8 },
   },
   drifter: {
     name: "Drifter", body: "flyer",
     satellites: [0, 3],               // small rocks orbiting the core
     size: [0.35, 2.4], speed: [3, 6], wander: 45,
     altitude: [3, 30],                // height above the ground it floats at (each one picks its own range in here)
+    attack: { notice: 45, damage: 7, cooldown: [2, 3.5], chase: 1.7 }, // rams her, in the air too
   },
   golem: {
     name: "Pile golem", body: "golem",
     legs: [2, 4],                     // rock-pile legs
     legRocks: [3, 4],                 // rocks per leg
     size: [0.9, 4.8], speed: [1.6, 2.6], wander: 60, // up to ~3× the old biggest: a walking hill
+    attack: { notice: 40, damage: 14, cooldown: [2.5, 4], chase: 1.5 }, // tramples
   },
 };

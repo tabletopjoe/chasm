@@ -22,7 +22,19 @@ export const player = {
   vel: new THREE.Vector3(),
   mode: "ground", // "ground" | "air" (jumping/falling) | "fly" (hovering)
   boosting: false,
+  knocked: 0,     // seconds left of being knocked about (flying: her controls barely hold her)
 };
+
+// A blow from `from` (a point): thrown away from it, and up a little.
+const vK = new THREE.Vector3();
+export function knockPlayer(from, strength) {
+  vK.subVectors(player.pos, from); vK.y = 0;
+  if (vK.lengthSq() < 1e-6) vK.set(Math.random() - 0.5, 0, Math.random() - 0.5);
+  vK.normalize(); vK.y = 0.45;
+  player.vel.addScaledVector(vK.normalize(), strength);
+  if (player.mode === "ground") player.mode = "air";
+  player.knocked = 0.5;
+}
 
 // Put her on the ground at the level's spawn point, at rest.
 export function spawnPlayer() {
@@ -80,6 +92,7 @@ export function updateMovement(dt) {
   const { pos, vel } = player;
   const { heightAt, colliders } = world;
   const yaw = look.yaw, lookDir = look.dir;
+  player.knocked = Math.max(0, player.knocked - dt);
   updateLookDir();
 
   // --- Space: tap = jump/hop, hold = fly ---
@@ -127,6 +140,7 @@ export function updateMovement(dt) {
     }
     if (rising) target.y += RISE_SPEED;
     if (sinking) target.y -= SINK_SPEED;
+    if (player.knocked > 0) rate = Math.min(rate, 1.2); // reeling from a blow
     vel.lerp(target, 1 - Math.exp(-rate * dt));
   } else {
     // Ground & air: steer horizontally, gravity pulls down.

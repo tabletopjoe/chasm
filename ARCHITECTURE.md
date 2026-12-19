@@ -33,7 +33,7 @@ js/world/             the place she's in
   sky.js              sky dome, lights, blending sky/fog/light between zones
   destruction.js      how rocks break (cut, shatter, debris physics)
 js/actors/            creatures in the world
-  enemies.js          spawns a level's enemies (or keeps a few roaming round her on open levels), wanders them, holds them together as parts break
+  enemies.js          spawns a level's enemies (or keeps a few roaming round her on open levels), wanders them, sends them after her ("player:hit" when one touches her), holds them together as parts break
   shapes.js           creature geometry that isn't rock (the leviathan's head, segments, tail, fins), merged and shared; the scale pattern (addScales)
 js/fx/                shared visual effects: particles, the effects light
 js/player/            her
@@ -42,7 +42,7 @@ js/player/            her
   animate.js          posing each frame
   movement.js         `player` state, walking / flying / collision
   camera.js           follow camera
-  stats.js            health, crystal energy
+  stats.js            health (hurt, healing back), crystal energy
   controls.js         what keys and buttons do in play
 js/combat/            her abilities
   combat.js           front door: actions in, state out, rules between abilities
@@ -112,7 +112,7 @@ reshaping what's here:
 | Level switching / transitions | `game/travel.js` + `world/world.js` (built) | `travelTo(id)`: fade, `loadLevel` (frees the old level), clear debris, enemies, arrival spot, save. Hub doors from levels' `portal` data; story opens areas with `unlockPortal(id)` |
 | Story flags, quests | `story/` + `data/quests.js` | flags in one saved object; quests listen to events |
 | Dialogue | `data/dialogue/` + `ui/dialogue.js` | data-driven lines and choices; sets flags |
-| NPCs, enemies | `actors/` + `data/actors.js` (placeholders built) | enemies are made of ordinary destructible rocks moved each frame, so every attack already hits them; next: noticing her, attacks, health / hit reactions, streaming them with chunks |
+| NPCs, enemies | `actors/` + `data/actors.js` (placeholders built) | enemies are made of ordinary destructible rocks moved each frame, so every attack already hits them; they notice her, chase her and hit her (`attack` in data/actors.js; main.js applies "player:hit": knock back, health, knocked out at none); next: their own hit reactions, telegraphed attacks, streaming them with chunks |
 | Save / load | `core/save.js` (built) | systems call `registerSaver(name, { save, load })` from `main.js`; so far only `player` (position, view, flying). `travel` (level id, unlocked portals) is registered before `player`. Story flags and broken rocks go here next |
 | Accounts, cloud saves | `core/save.js` storage + a small backend | long-term plan: log in and resume anywhere. Savers already produce plain JSON, so only where `save.js` reads/writes changes (localStorage → the player's account); a server and hosting come with it |
 | Audio | `core/audio.js` | triggered from events |

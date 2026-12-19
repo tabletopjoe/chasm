@@ -120,6 +120,17 @@ canvas { display: block; }
   transition: opacity 1.2s ease;
 }
 #place-name.show { opacity: 0.9; transition: opacity 0.4s ease; }
+/* Hurt: the screen's edges flush red when she's hit (opacity set by ui/hud.js). */
+#hurt {
+  position: fixed; inset: 0; z-index: 4; pointer-events: none; opacity: 0;
+  background: radial-gradient(ellipse at center, rgba(160, 0, 20, 0) 45%, rgba(170, 0, 24, 0.75) 100%);
+}
+#knocked-out {
+  position: fixed; left: 0; right: 0; top: 38%; z-index: 13; pointer-events: none; text-align: center; color: #ffd0d8; opacity: 0;
+  font: 300 24px/1 system-ui, sans-serif; letter-spacing: 0.4em; text-transform: uppercase; text-shadow: 0 2px 12px rgba(80, 0, 10, 0.9);
+  transition: opacity 1.2s ease;
+}
+#knocked-out.show { opacity: 0.95; transition: opacity 0.3s ease; }
 
 /* ---- The map, top-right: a small see-through disc, its place name under it. ---- */
 #map-wrap { position: fixed; right: 14px; top: 14px; z-index: 5; pointer-events: none; display: flex; flex-direction: column; align-items: center; gap: 5px; }
@@ -133,10 +144,21 @@ canvas { display: block; }
 .panel.right { left: auto; right: 64px; width: 340px; transform: translateX(calc(100% + 80px)); }
 .panel.right.open { transform: none; }
 #dev-icons .num { font-family: ui-monospace, monospace; }
-#dev-tabs { display: flex; gap: 6px; margin-top: 10px; }
+/* The dev panel: its contents scroll (a faint, thin scroll bar), and the
+   tabs stand in a column to the right of it, their labels read sideways. */
+#panel-4 { flex-direction: row; gap: 5px; overflow: visible; width: 366px; }
+#panel-4 .dev-body {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; overflow-y: auto;
+  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+#panel-4 .dev-body::-webkit-scrollbar { width: 4px; }
+#panel-4 .dev-body::-webkit-scrollbar-track { background: transparent; }
+#panel-4 .dev-body::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 2px; }
+#panel-4 .dev-body::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.3); }
+#dev-tabs { display: flex; flex-direction: column; gap: 6px; flex: none; }
 #dev-tabs button {
-  flex: 1; padding: 6px 8px; border-radius: 7px; cursor: pointer; font: 600 11px/1 system-ui, sans-serif; letter-spacing: 0.1em; text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.7); border: 1px solid rgba(255, 255, 255, 0.25); background: rgba(255, 255, 255, 0.06);
+  writing-mode: vertical-rl; padding: 12px 5px; border-radius: 7px; cursor: pointer; font: 600 10px/1 system-ui, sans-serif; letter-spacing: 0.12em; text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.7); border: 1px solid rgba(255, 255, 255, 0.25); background: rgba(24, 10, 16, 0.62); backdrop-filter: blur(8px);
 }
 #dev-tabs button:hover { background: rgba(255, 255, 255, 0.16); color: #fff; }
 #dev-tabs button[aria-selected="true"] { background: rgba(255, 255, 255, 0.85); color: #3a0d18; border-color: #fff; }
@@ -162,16 +184,22 @@ canvas { display: block; }
 #dev-specimen { flex-shrink: 0; height: 260px; position: relative; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 8px; cursor: grab; touch-action: none; user-select: none; }
 #dev-specimen:active { cursor: grabbing; }
 #dev-specimen span { position: absolute; left: 10px; bottom: 8px; font-size: 11px; color: rgba(255, 255, 255, 0.6); }
-#dev-glossary { display: flex; flex-direction: column; gap: 8px; }
-.dev-card {
-  display: block; width: 100%; text-align: left; padding: 9px 10px; cursor: pointer; font: inherit; color: #fff;
-  border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.22); background: rgba(255, 255, 255, 0.06);
+/* The glossary: a row per type, by name; the open one shows its card. */
+#dev-glossary { display: flex; flex-direction: column; gap: 4px; }
+.dev-card { border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.04); color: #fff; }
+.dev-card .dev-row-name {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 10px; cursor: pointer;
+  font: inherit; color: inherit; text-align: left; background: none; border: 0; border-radius: 7px;
 }
-.dev-card:hover { background: rgba(255, 255, 255, 0.14); }
-.dev-card.on { border-color: rgba(255, 255, 255, 0.85); background: rgba(255, 255, 255, 0.16); }
-.dev-card b { font-size: 13px; }
-.dev-card .tag { margin-left: 8px; font: 11px ui-monospace, monospace; color: rgba(255, 255, 255, 0.5); }
+.dev-card .dev-row-name::before { content: "▸"; font-size: 10px; color: rgba(255, 255, 255, 0.5); transition: transform 0.15s ease; }
+.dev-card.open .dev-row-name::before { transform: rotate(90deg); }
+.dev-card .dev-row-name:hover { background: rgba(255, 255, 255, 0.1); }
+.dev-card.on { border-color: rgba(255, 255, 255, 0.7); background: rgba(255, 255, 255, 0.12); }
+.dev-card b { font-size: 13px; font-weight: 600; flex: 1; }
 .dev-card .count { float: right; font-size: 11px; color: #ff8a8a; }
+.dev-card-body { display: none; padding: 0 10px 9px 28px; }
+.dev-card.open .dev-card-body { display: block; }
+.dev-card .tag { font: 11px ui-monospace, monospace; color: rgba(255, 255, 255, 0.5); }
 .dev-card dl { margin-top: 6px; font-size: 11.5px; grid-template-columns: auto 1fr; }
 #dev-fps {
   position: fixed; right: 64px; bottom: 22px; z-index: 5; pointer-events: none;
